@@ -1,3 +1,4 @@
+import { isAcpHttpBackendError } from "./http-backend.js";
 import type { AcpHttpBackend } from "./http-backend.js";
 import {
   ConnectionClosedError,
@@ -153,6 +154,12 @@ export class AcpServer {
       // The client gave up on a request still waiting for its connection.
       if (error instanceof RequestAbortedError) {
         return textResponse("Request aborted", 499);
+      }
+
+      const backendResponse = backendErrorResponse(error);
+
+      if (backendResponse) {
+        return backendResponse;
       }
 
       throw error;
@@ -377,6 +384,12 @@ export class AcpServer {
     } catch (error) {
       if (error instanceof RequestAbortedError || signal.aborted) {
         return textResponse("Request aborted", 499);
+      }
+
+      const backendResponse = backendErrorResponse(error);
+
+      if (backendResponse) {
+        return backendResponse;
       }
 
       return jsonResponse(
@@ -693,4 +706,12 @@ function textResponse(body: string, status: number): Response {
 
 function emptyResponse(status: number): Response {
   return new Response(null, { status });
+}
+
+function backendErrorResponse(error: unknown): Response | undefined {
+  if (!isAcpHttpBackendError(error)) {
+    return undefined;
+  }
+
+  return textResponse(error.message, error.status);
 }
