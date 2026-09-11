@@ -1,4 +1,4 @@
-import { isRecord, isResponseMessage } from "../core/jsonrpc.js";
+import { isRecord, isResponseMessage, RequestError } from "../core/jsonrpc.js";
 import { AGENT_METHODS } from "../v1/unstable/schema/index.js";
 import {
   EVENT_STREAM_MIME_TYPE,
@@ -210,6 +210,10 @@ class HttpStreamTransport {
     PendingSessionRequest
   >();
   private readonly sessionErrors = new Map<string, HttpResponseError>();
+  /** Session-less requests whose responses the connection stream delivers. */
+  private readonly pendingConnectionRequests = new Map<string, JsonRpcId>();
+  /** Set once the connection stream is lost while session streams carry on. */
+  private connectionSseError: RequestError | undefined;
   /** Tail of each lane that still has messages queued or in flight. */
   private readonly writeLanes = new Map<WriteLaneKey, Promise<void>>();
   /** Lane of each outbound request that has not finished its POST yet. */
@@ -461,6 +465,22 @@ class HttpStreamTransport {
 
     if (isRequest && this.isDraining) {
       return;
+    }
+
+    if (this.reconnect && !sessionId && queued.kind === "request") {
+      if (this.connectionSseError) {
+        this.enqueue({
+          jsonrpc: "2.0",
+          id: queued.id,
+          ...this.connectionSseError.toResult(),
+        });
+        return;
+      }
+
+      const key = messageIdKey(queued.id);
+      if (key) {
+        this.pendingConnectionRequests.set(key, queued.id);
+      }
     }
 
     if (sessionId) {
@@ -861,6 +881,24 @@ class HttpStreamTransport {
       }
 
       lifecycle.onError?.(error);
+      if (this.reconnect && !streamSessionId && this.sessionSse.size > 0) {
+        // The connection reader has no replay guarantee. Fail its requests,
+        // but allow independent session readers and their pending RPCs to finish.
+        this.connectionSseError = RequestError.internalError(
+          { details: error instanceof Error ? error.message : String(error) },
+          "ACP connection SSE stream unavailable",
+        );
+        for (const id of this.pendingConnectionRequests.values()) {
+          this.enqueue({
+            jsonrpc: "2.0",
+            id,
+            ...this.connectionSseError.toResult(),
+          });
+        }
+        this.pendingConnectionRequests.clear();
+        return;
+      }
+
       if (streamSessionId && isSessionConflict(error)) {
         this.failSession(streamSessionId, error);
       } else {
@@ -932,6 +970,7 @@ class HttpStreamTransport {
     const key = messageIdKey(message.id);
     if (key) {
       this.pendingSessionRequests.delete(key);
+      this.pendingConnectionRequests.delete(key);
     }
   }
 
