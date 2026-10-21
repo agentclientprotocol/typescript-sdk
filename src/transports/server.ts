@@ -18,9 +18,7 @@ import {
 } from "./protocol.js";
 import {
   RequestError,
-  isNotificationMessage,
   isRecord,
-  isRequestMessage,
   isResponseMessage,
   protocolErrorResponse,
 } from "../core/jsonrpc.js";
@@ -41,7 +39,6 @@ import type {
   AnyMessage,
   AnyNotification,
   AnyRequest,
-  AnyResponse,
 } from "../core/jsonrpc.js";
 
 export {
