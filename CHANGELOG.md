@@ -2,6 +2,13 @@
 
 Migration guide: [Stable and unstable protocol entrypoints](MIGRATION_STABLE_UNSTABLE.md).
 
+## [2.12.1](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.12.0...v2.12.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **http:** order client POSTs per session instead of per connection ([#379](https://github.com/agentclientprotocol/typescript-sdk/issues/379)) ([72d0470](https://github.com/agentclientprotocol/typescript-sdk/commit/72d04708abfb3ace7236a5e1ede26d999ed33501))
+
 ## [2.12.0](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.11.0...v2.12.0) (2026-11-24)
 
 
