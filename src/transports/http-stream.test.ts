@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PROTOCOL_VERSION,
   agent as createAgentApp,
@@ -157,6 +157,11 @@ function secondSessionPrompt(id: number): AnyMessage {
 }
 
 describe("createHttpStream", () => {
+  // A test that times out skips its `finally`, so fake timers would leak.
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("posts initialize with custom headers, opens connection SSE, and emits the initialize response", async () => {
     const controlledFetch = createControlledFetch();
     const stream = createHttpStream("https://agent.example/acp", {
@@ -1554,12 +1559,49 @@ describe("createHttpStream", () => {
       await writer.write(initializeRequest);
       await readMessage(reader);
 
-      await expect(reader.cancel()).rejects.toThrow("Network dropped");
+      const [cancel, close] = await Promise.allSettled([
+        reader.cancel(),
+        writer.close(),
+      ]);
+
+      expect(cancel).toMatchObject({
+        status: "rejected",
+        reason: expect.objectContaining({ message: "Network dropped" }),
+      });
+      // The transport is closed either way, so only the call that sent the
+      // DELETE reports its failure.
+      expect(close).toEqual({ status: "fulfilled", value: undefined });
       expect(sseAt(controlledFetch.sseRequests, 0).signal.aborted).toBe(true);
+      expect(
+        controlledFetch.requests.filter(
+          (request) => request.method === "DELETE",
+        ),
+      ).toHaveLength(1);
     } finally {
       reader.releaseLock();
       writer.releaseLock();
       await closeStream(stream);
+    }
+  });
+
+  it("propagates DELETE failures from aborting the writable", async () => {
+    const controlledFetch = createControlledFetch({
+      deleteError: new Error("Network dropped"),
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+
+      await expect(writer.abort()).rejects.toThrow("Network dropped");
+    } finally {
+      reader.releaseLock();
+      writer.releaseLock();
     }
   });
 
@@ -2190,6 +2232,95 @@ describe("createHttpStream", () => {
     } finally {
       releaseCancel.resolve();
       writer.releaseLock();
+    }
+  });
+
+  it("gives up on queued notifications that closing cannot send in time", async () => {
+    const neverReleased = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).method === "session/cancel"
+          ? neverReleased.promise
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(sessionCancelNotification);
+      await waitForRequests(controlledFetch.requests, 4);
+      const cancelPost = requestAt(controlledFetch.requests, 3);
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      // As when a JSON-RPC connection closes, then the caller closes the
+      // writable.
+      const cancel = reader.cancel();
+      const close = writer.close();
+      cancel.catch(() => undefined);
+      close.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      const timedOut = "did not send its queued messages within 10000 ms";
+      await expect(cancel).rejects.toThrow(timedOut);
+      await expect(close).rejects.toThrow(timedOut);
+      expect(cancelPost.signal?.aborted).toBe(true);
+      expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
+    } finally {
+      writer.releaseLock();
+    }
+  });
+
+  it("sends a message as it was when written", async () => {
+    const releasePrompt = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      // The cancellation waits behind the prompt, so it is POSTed later.
+      await writer.write(promptRequest);
+      const meta = { attempt: 1 };
+      await writer.write({
+        ...sessionCancelNotification,
+        params: { sessionId: "session-1", _meta: meta },
+      });
+      meta.attempt = 2;
+
+      releasePrompt.resolve();
+      await nextTask();
+
+      const cancelPost = controlledFetch.requests.find(
+        (request) =>
+          request.method === "POST" &&
+          JSON.parse(request.body).method === "session/cancel",
+      );
+      expect(JSON.parse(cancelPost?.body ?? "{}").params._meta).toEqual({
+        attempt: 1,
+      });
+    } finally {
+      releasePrompt.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+      await closeStream(stream);
     }
   });
 

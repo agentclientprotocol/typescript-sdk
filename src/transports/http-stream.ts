@@ -1,8 +1,4 @@
-import {
-  isRecord,
-  isRequestMessage,
-  isResponseMessage,
-} from "../core/jsonrpc.js";
+import { isRecord, isResponseMessage } from "../core/jsonrpc.js";
 import { AGENT_METHODS } from "../v1/unstable/schema/index.js";
 import {
   EVENT_STREAM_MIME_TYPE,
@@ -23,7 +19,7 @@ import {
 } from "../core/stream-limits.js";
 
 import type { AcpCookieStore } from "./cookie-store.js";
-import type { AnyMessage } from "../core/jsonrpc.js";
+import type { AnyMessage, AnyRequest } from "../core/jsonrpc.js";
 import { failureAfterQueued } from "../core/stream.js";
 import type { Stream } from "../core/stream.js";
 
@@ -41,6 +37,15 @@ interface SessionSse {
 interface PendingSessionRequest {
   readonly sessionId: string;
   readonly id: string | number | null;
+}
+
+/** A message written to `writable`, as it was when written. */
+interface QueuedMessage {
+  readonly message: AnyMessage;
+  /** The POST body. */
+  readonly body: string;
+  readonly sessionId: string | undefined;
+  readonly isRequest: boolean;
 }
 
 /** Lane for messages that are not scoped to a session. */
@@ -65,6 +70,12 @@ const SESSION_REATTACH_METHODS: ReadonlySet<string> = new Set([
 const CONNECTION_FAILURE_STATUSES: ReadonlySet<number> = new Set([
   401, 403, 404, 410,
 ]);
+
+/**
+ * How long closing waits for the queued notifications and responses to be
+ * sent before it gives up on them and closes the connection anyway.
+ */
+const CLOSE_TIMEOUT_MS = 10_000;
 
 /** Error bodies are diagnostic text, so they are capped well below ACP messages. */
 const MAX_HTTP_ERROR_BODY_BYTES = 8 * 1024;
@@ -108,16 +119,22 @@ export {
  * that `$/cancel_request` is never sent ahead of the request it cancels.
  *
  * Apart from `initialize`, a write to `writable` resolves once the message
- * is queued, not once the agent has accepted it. A delivery failure is
- * reported on `readable`, as described below, and later writes reject with
- * it. Closing `writable` or cancelling `readable` sends the queued
- * notifications and responses before closing the connection, and rejects if a
- * failure discarded some of them. Requests that are still queued or being
- * POSTed are dropped instead, because their responses could no longer be
- * received, and writing a request once closing has started rejects. Messages
- * that arrive after `readable` is cancelled are dropped. Aborting `writable`
- * discards every queued message and aborts the POSTs in flight, even while a
- * close is waiting for them.
+ * is queued, not once the agent has accepted it. The message is serialized
+ * when written, so changing it afterwards does not change what is sent. A
+ * delivery failure is reported on `readable`, as described below, and later
+ * writes reject with it.
+ *
+ * Closing `writable` or cancelling `readable` sends the queued notifications
+ * and responses before closing the connection, and rejects if a failure
+ * discarded some of them. Closing gives up on them after 10 seconds, which
+ * counts as such a failure. Requests that are still queued or being POSTed
+ * are dropped instead, because their responses could no longer be received.
+ * Writing a request once closing has started rejects, and like any rejected
+ * write, leaves `writable` errored. Messages that arrive after `readable` is
+ * cancelled are dropped. Aborting `writable` discards every queued message
+ * and aborts the POSTs in flight, even while a close is waiting for them. If
+ * the connection's DELETE fails, only the close or abort that sent it
+ * rejects.
  *
  * ACP v1 reconnect creates a new transport connection; callers should save the
  * ACP `sessionId`, create a new stream with the same auth headers/cookie store,
@@ -176,14 +193,12 @@ class HttpStreamTransport {
   private connectionId: string | undefined;
   /** Aborts for the request POSTs in flight, which closing drops. */
   private readonly requestPostAborts = new Set<AbortController>();
+  /** Set once nothing more is sent or received. */
   private isClosed = false;
-  /** Settles once the transport has closed, after its DELETE. */
+  /** The connection's DELETE, once the transport has sent it. */
   private closing: Promise<void> | undefined;
-  /** Set once the caller started closing: queued requests are dropped. */
-  private isDraining = false;
-  /** Resolves once closing starts, so requests stop waiting to be sent. */
-  private readonly drainStarted: Promise<void>;
-  private startDrain: () => void = () => {};
+  /** Aborted once the caller starts closing: queued requests are dropped. */
+  private readonly drainController = new AbortController();
   /** Set once `readable` is cancelled: nothing reads inbound messages. */
   private isReadableCancelled = false;
   /** Set once a written notification or response was not sent. */
@@ -201,9 +216,6 @@ class HttpStreamTransport {
     this.cookiePolicy = options.cookies ?? "include";
     this.cookieStore = options.cookieStore ?? new MemoryAcpCookieStore();
     this.ownsCookieStore = options.cookieStore === undefined;
-    this.drainStarted = new Promise((resolve) => {
-      this.startDrain = resolve;
-    });
 
     this.stream = {
       readable: new ReadableStream<AnyMessage>({
@@ -221,15 +233,12 @@ class HttpStreamTransport {
       writable: new WritableStream<AnyMessage>({
         start: (controller) => {
           // While a close is in flight, `abort()` waits for it instead of
-          // calling `abort` below, so a drain that hangs could never be
+          // calling `abort` below, so a drain that hangs could not be
           // interrupted. The controller's signal is aborted right away.
-          controller.signal?.addEventListener(
-            "abort",
-            () => {
-              this.close().catch(() => undefined);
-            },
-            { once: true },
-          );
+          // Stopping ends the drain, and the close then sends the DELETE.
+          controller.signal?.addEventListener("abort", () => this.stop(), {
+            once: true,
+          });
         },
         write: (message) => this.writeMessage(message),
         close: () => this.closeAfterDraining(),
@@ -238,13 +247,17 @@ class HttpStreamTransport {
     };
   }
 
+  private get isDraining(): boolean {
+    return this.drainController.signal.aborted;
+  }
+
   private async writeMessage(message: AnyMessage): Promise<void> {
     if (this.isClosed) {
       throw this.failure?.error ?? new Error("ACP HTTP stream is closed");
     }
 
     // Closing drops requests, since their responses could not be received.
-    if (this.isDraining && isRequestMessage(message)) {
+    if (this.isDraining && isOutgoingRequest(message)) {
       throw new Error("ACP HTTP stream is closing");
     }
 
@@ -262,9 +275,16 @@ class HttpStreamTransport {
    * messages for other lanes.
    */
   private queueConnectedMessage(message: AnyMessage): void {
+    const isRequest = isOutgoingRequest(message);
     const sessionId = this.sessionIdForOutboundMessage(message);
+    const queued: QueuedMessage = {
+      message,
+      // The caller may reuse the message once the write resolves.
+      body: JSON.stringify(message),
+      sessionId,
+      isRequest,
+    };
     const lane = sessionId ?? this.laneForSessionlessMessage(message);
-    const isRequest = "method" in message && "id" in message;
     const requestKey = isRequest ? messageIdKey(message.id) : undefined;
 
     if (requestKey) {
@@ -274,7 +294,7 @@ class HttpStreamTransport {
     const previous = this.writeLanes.get(lane) ?? Promise.resolve();
     const next = previous.then(async () => {
       try {
-        await this.postConnectedMessage(message, sessionId);
+        await this.postConnectedMessage(queued);
       } catch (error) {
         // Closing drops requests anyway; anything else was meant to be sent.
         if (!isRequest) {
@@ -395,10 +415,12 @@ class HttpStreamTransport {
     }
   }
 
-  private async postConnectedMessage(
-    message: AnyMessage,
-    sessionId: string | undefined,
-  ): Promise<void> {
+  private async postConnectedMessage({
+    message,
+    body,
+    sessionId,
+    isRequest,
+  }: QueuedMessage): Promise<void> {
     // Nothing is sent once the transport has closed or failed.
     this.throwIfClosed();
 
@@ -407,7 +429,6 @@ class HttpStreamTransport {
       throw new Error("ACP HTTP stream is not initialized");
     }
 
-    const isRequest = "method" in message && "id" in message;
     if (isRequest && this.isDraining) {
       return;
     }
@@ -420,7 +441,7 @@ class HttpStreamTransport {
       try {
         const ready = this.openSessionSse(sessionId);
         // Closing drops a request, so it stops waiting for the stream then.
-        await (isRequest ? Promise.race([ready, this.drainStarted]) : ready);
+        await (isRequest ? this.untilReadyOrDraining(ready) : ready);
       } catch (error) {
         if (!isSessionConflict(error)) {
           throw error;
@@ -464,7 +485,7 @@ class HttpStreamTransport {
           [HEADER_CONNECTION_ID]: connectionId,
           ...(sessionId ? { [HEADER_SESSION_ID]: sessionId } : {}),
         },
-        body: JSON.stringify(message),
+        body,
         signal: requestPostAbort?.signal ?? this.abortController.signal,
       });
 
@@ -522,6 +543,26 @@ class HttpStreamTransport {
         this.requestPostAborts.delete(requestPostAbort);
       }
     }
+  }
+
+  /**
+   * Waits for `ready`, but only until closing starts, which drops the request
+   * that is waiting. The listener is removed again, since a transport can
+   * send many requests before it closes.
+   */
+  private untilReadyOrDraining(ready: Promise<void>): Promise<void> {
+    const { signal } = this.drainController;
+    if (signal.aborted) {
+      return Promise.resolve();
+    }
+
+    return new Promise((resolve, reject) => {
+      const onDrain = (): void => resolve();
+      signal.addEventListener("abort", onDrain, { once: true });
+      void ready.then(resolve, reject).finally(() => {
+        signal.removeEventListener("abort", onDrain);
+      });
+    });
   }
 
   private sessionIdForOutboundMessage(message: AnyMessage): string | undefined {
@@ -855,21 +896,52 @@ class HttpStreamTransport {
    * Requests are dropped: nothing would be left to receive their responses.
    */
   private async closeAfterDraining(): Promise<void> {
-    this.isDraining = true;
-    this.startDrain();
+    this.drainController.abort();
     this.abortRequestPosts();
 
-    // Once the transport closes or fails, the remaining messages are
-    // discarded without being sent, so this does not wait for long.
-    while (this.writeLanes.size > 0) {
-      await Promise.all(this.writeLanes.values());
+    if (!(await this.waitForQueuedMessages())) {
+      // Failing the transport aborts the POSTs that are still in flight.
+      this.errorReadable(
+        new Error(
+          `ACP HTTP stream did not send its queued messages within ${CLOSE_TIMEOUT_MS} ms of closing`,
+        ),
+      );
+      this.hasDiscardedMessages = true;
     }
+
+    await this.close();
 
     if (this.failure && this.hasDiscardedMessages) {
       throw this.failure.error;
     }
+  }
 
-    await this.close();
+  /**
+   * Resolves `true` once every queued message was sent or discarded, or
+   * `false` if that takes longer than `CLOSE_TIMEOUT_MS`. Once the transport
+   * closes or fails, the remaining messages are discarded without being sent.
+   */
+  private async waitForQueuedMessages(): Promise<boolean> {
+    if (this.writeLanes.size === 0) {
+      return true;
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), CLOSE_TIMEOUT_MS);
+    });
+    const sent = (async () => {
+      while (this.writeLanes.size > 0) {
+        await Promise.all(this.writeLanes.values());
+      }
+      return true;
+    })();
+
+    try {
+      return await Promise.race([sent, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private abortRequestPosts(): void {
@@ -878,26 +950,29 @@ class HttpStreamTransport {
     }
   }
 
+  /**
+   * Closes the connection with a DELETE. Only the call that sends the DELETE
+   * reports its failure: later calls wait for it and resolve, since the
+   * transport is closed either way.
+   */
   private close(): Promise<void> {
-    this.closing ??= this.closeConnection();
+    if (this.closing) {
+      return this.closing.catch(() => undefined);
+    }
+
+    this.stop();
+    this.closing = this.deleteConnection().finally(() => {
+      this.clearOwnedCookieStore();
+      this.closeReadable();
+    });
     return this.closing;
   }
 
-  private async closeConnection(): Promise<void> {
-    if (this.isClosed) {
-      return;
-    }
-
+  /** Stops sending and receiving, aborting the SSE streams and POSTs. */
+  private stop(): void {
     this.isClosed = true;
     this.abortController.abort();
     this.abortRequestPosts();
-
-    try {
-      await this.deleteConnection();
-    } finally {
-      this.clearOwnedCookieStore();
-      this.closeReadable();
-    }
   }
 
   private async deleteConnection(
@@ -951,11 +1026,10 @@ class HttpStreamTransport {
       return;
     }
 
-    this.isClosed = true;
     this.failure = { error };
-    this.abortController.abort();
-    this.abortRequestPosts();
-    void this.deleteConnection(connectionId)
+    this.stop();
+    // The failure is reported instead of a failed DELETE.
+    this.closing = this.deleteConnection(connectionId)
       .catch(() => undefined)
       .finally(() => {
         this.clearOwnedCookieStore();
@@ -1037,6 +1111,11 @@ async function readResponseText(
  */
 function isSessionConflict(error: unknown): error is HttpResponseError {
   return error instanceof HttpResponseError && error.status === 409;
+}
+
+/** Requests need their responses to be received, unlike other messages. */
+function isOutgoingRequest(message: AnyMessage): message is AnyRequest {
+  return "method" in message && "id" in message;
 }
 
 function parseErrorBody(body: string): unknown {
