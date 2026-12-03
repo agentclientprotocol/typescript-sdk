@@ -2324,6 +2324,172 @@ describe("createHttpStream", () => {
     }
   });
 
+  it("fails a request under the id it was written with", async () => {
+    const releasePrompt = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
+      respond: (request) =>
+        request.method === "POST" && JSON.parse(request.body).id === 3
+          ? new Response("boom", { status: 500 })
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      // The second prompt waits behind the first, so it is POSTed later.
+      await writer.write(promptRequest);
+      const secondPrompt = { ...promptRequest, id: 3 };
+      await writer.write(secondPrompt);
+      secondPrompt.id = 77;
+      releasePrompt.resolve();
+
+      expect(await readMessage(reader)).toMatchObject({
+        id: 3,
+        error: { data: { status: 500, body: "boom" } },
+      });
+    } finally {
+      releasePrompt.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("sends or rejects a notification written while the readable is cancelled", async () => {
+    // The write lands a different number of microtasks after the queue
+    // empties each time, to cover the step where closing takes over.
+    for (let microtasks = 0; microtasks < 30; microtasks++) {
+      const releaseFirst = createDeferred<void>();
+      const controlledFetch = createControlledFetch({
+        holdPost: (request) =>
+          JSON.parse(request.body).params?._meta?.n === 1
+            ? releaseFirst.promise
+            : undefined,
+      });
+      const stream = createHttpStream("https://agent.example/acp", {
+        fetch: controlledFetch.fetch,
+      });
+      const writer = stream.writable.getWriter();
+      const reader = stream.readable.getReader();
+      const notification = (n: number) =>
+        ({
+          ...sessionCancelNotification,
+          params: { sessionId: "session-1", _meta: { n } },
+        }) satisfies AnyMessage;
+
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(notification(1));
+      const cancel = reader.cancel();
+      releaseFirst.resolve();
+      for (let i = 0; i < microtasks; i++) {
+        await Promise.resolve();
+      }
+      const [write] = await Promise.allSettled([
+        writer.write(notification(2)),
+        cancel,
+      ]);
+
+      const wasSent = controlledFetch.requests.some(
+        (request) =>
+          request.method === "POST" &&
+          JSON.parse(request.body).params?._meta?.n === 2,
+      );
+      expect({ microtasks, write: write.status, wasSent }).toEqual({
+        microtasks,
+        write: wasSent ? "fulfilled" : "rejected",
+        wasSent,
+      });
+      writer.releaseLock();
+    }
+  });
+
+  it("fails the transport when a written message cannot be serialized", async () => {
+    const controlledFetch = createControlledFetch();
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+
+      const unserializable = {
+        ...sessionCancelNotification,
+        params: { sessionId: "session-1", count: 1n },
+      };
+      await expect(writer.write(unserializable)).rejects.toThrow(TypeError);
+      await expect(reader.read()).rejects.toThrow(TypeError);
+      expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
+    } finally {
+      reader.releaseLock();
+      writer.releaseLock();
+    }
+  });
+
+  it("gives up on a DELETE that does not finish", async () => {
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      const method = init?.method ?? "GET";
+      const headers = new Headers(init?.headers);
+
+      if (method === "POST" && !headers.has(HEADER_CONNECTION_ID)) {
+        return jsonResponse(initializeResponse, 200, {
+          [HEADER_CONNECTION_ID]: "connection-1",
+        });
+      }
+
+      if (method === "GET") {
+        return sseResponse(init?.signal);
+      }
+
+      if (method === "DELETE") {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("DELETE aborted"));
+          });
+        });
+      }
+
+      throw new Error(`Unexpected ${method} request`);
+    };
+    const stream = createHttpStream("https://agent.example/acp", { fetch });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const close = writer.close();
+      close.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await expect(close).rejects.toThrow(
+        "ACP DELETE did not finish within 10000 ms",
+      );
+      expect((await reader.read()).done).toBe(true);
+    } finally {
+      reader.releaseLock();
+      writer.releaseLock();
+    }
+  });
+
   it("runs initialize, newSession, and prompt through a client connection", async () => {
     const updates: SessionNotification[] = [];
     const server = await startTestServer(() =>

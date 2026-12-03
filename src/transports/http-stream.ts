@@ -19,7 +19,7 @@ import {
 } from "../core/stream-limits.js";
 
 import type { AcpCookieStore } from "./cookie-store.js";
-import type { AnyMessage, AnyRequest } from "../core/jsonrpc.js";
+import type { AnyMessage, AnyRequest, JsonRpcId } from "../core/jsonrpc.js";
 import { failureAfterQueued } from "../core/stream.js";
 import type { Stream } from "../core/stream.js";
 
@@ -39,14 +39,23 @@ interface PendingSessionRequest {
   readonly id: string | number | null;
 }
 
-/** A message written to `writable`, as it was when written. */
-interface QueuedMessage {
-  readonly message: AnyMessage;
+/**
+ * A message written to `writable`, as it was when written: the caller may
+ * reuse the message once the write resolves, before it is POSTed.
+ */
+type QueuedMessage = {
   /** The POST body. */
   readonly body: string;
   readonly sessionId: string | undefined;
-  readonly isRequest: boolean;
-}
+} & (
+  | {
+      readonly kind: "request";
+      readonly method: string;
+      readonly id: JsonRpcId;
+    }
+  | { readonly kind: "notification"; readonly method: string }
+  | { readonly kind: "response"; readonly id: JsonRpcId }
+);
 
 /** Lane for messages that are not scoped to a session. */
 const CONNECTION_LANE = Symbol("connection");
@@ -119,22 +128,24 @@ export {
  * that `$/cancel_request` is never sent ahead of the request it cancels.
  *
  * Apart from `initialize`, a write to `writable` resolves once the message
- * is queued, not once the agent has accepted it. The message is serialized
- * when written, so changing it afterwards does not change what is sent. A
- * delivery failure is reported on `readable`, as described below, and later
- * writes reject with it.
+ * is queued, not once the agent has accepted it, and nothing limits how many
+ * messages can be queued. The message is serialized when written, so changing
+ * it afterwards has no effect. A message that cannot be serialized rejects its
+ * write and closes the transport. A delivery failure is reported on
+ * `readable`, as described below, and later writes reject with it.
  *
  * Closing `writable` or cancelling `readable` sends the queued notifications
  * and responses before closing the connection, and rejects if a failure
  * discarded some of them. Closing gives up on them after 10 seconds, which
- * counts as such a failure. Requests that are still queued or being POSTed
- * are dropped instead, because their responses could no longer be received.
- * Writing a request once closing has started rejects, and like any rejected
- * write, leaves `writable` errored. Messages that arrive after `readable` is
+ * counts as such a failure, and gives up on the connection's DELETE after
+ * another 10. Requests that are still queued or being POSTed are dropped
+ * instead, because their responses could no longer be received. Writing a
+ * request once closing has started rejects, and like any rejected write,
+ * leaves `writable` errored. Messages that arrive after `readable` is
  * cancelled are dropped. Aborting `writable` discards every queued message
  * and aborts the POSTs in flight, even while a close is waiting for them. If
- * the connection's DELETE fails, only the close or abort that sent it
- * rejects.
+ * the DELETE fails, the close or abort that sent it rejects, as does an abort
+ * that waited for that close; closing again resolves.
  *
  * ACP v1 reconnect creates a new transport connection; callers should save the
  * ACP `sessionId`, create a new stream with the same auth headers/cookie store,
@@ -275,17 +286,20 @@ class HttpStreamTransport {
    * messages for other lanes.
    */
   private queueConnectedMessage(message: AnyMessage): void {
-    const isRequest = isOutgoingRequest(message);
+    let body: string;
+    try {
+      body = JSON.stringify(message);
+    } catch (error) {
+      // A message that cannot be sent fails the transport, like a failed POST.
+      this.errorReadable(error);
+      throw error;
+    }
+
     const sessionId = this.sessionIdForOutboundMessage(message);
-    const queued: QueuedMessage = {
-      message,
-      // The caller may reuse the message once the write resolves.
-      body: JSON.stringify(message),
-      sessionId,
-      isRequest,
-    };
+    const queued = toQueuedMessage(message, body, sessionId);
     const lane = sessionId ?? this.laneForSessionlessMessage(message);
-    const requestKey = isRequest ? messageIdKey(message.id) : undefined;
+    const requestKey =
+      queued.kind === "request" ? messageIdKey(queued.id) : undefined;
 
     if (requestKey) {
       this.outboundRequestLanes.set(requestKey, lane);
@@ -297,7 +311,7 @@ class HttpStreamTransport {
         await this.postConnectedMessage(queued);
       } catch (error) {
         // Closing drops requests anyway; anything else was meant to be sent.
-        if (!isRequest) {
+        if (queued.kind !== "request") {
           this.hasDiscardedMessages = true;
         }
         // The write already resolved, so the readable side reports the error.
@@ -415,12 +429,10 @@ class HttpStreamTransport {
     }
   }
 
-  private async postConnectedMessage({
-    message,
-    body,
-    sessionId,
-    isRequest,
-  }: QueuedMessage): Promise<void> {
+  private async postConnectedMessage(queued: QueuedMessage): Promise<void> {
+    const { body, sessionId } = queued;
+    const isRequest = queued.kind === "request";
+
     // Nothing is sent once the transport has closed or failed.
     this.throwIfClosed();
 
@@ -434,7 +446,10 @@ class HttpStreamTransport {
     }
 
     if (sessionId) {
-      if ("method" in message && SESSION_REATTACH_METHODS.has(message.method)) {
+      if (
+        queued.kind !== "response" &&
+        SESSION_REATTACH_METHODS.has(queued.method)
+      ) {
         this.sessionErrors.delete(sessionId);
       }
 
@@ -447,7 +462,7 @@ class HttpStreamTransport {
           throw error;
         }
 
-        this.dropSessionMessage(message, error);
+        this.dropSessionMessage(queued, error);
         return;
       }
 
@@ -460,14 +475,14 @@ class HttpStreamTransport {
     }
 
     const pendingSessionRequestKey =
-      sessionId && "method" in message && "id" in message
-        ? messageIdKey(message.id)
+      sessionId && queued.kind === "request"
+        ? messageIdKey(queued.id)
         : undefined;
 
-    if (sessionId && pendingSessionRequestKey && "id" in message) {
+    if (sessionId && pendingSessionRequestKey && queued.kind === "request") {
       this.pendingSessionRequests.set(pendingSessionRequestKey, {
         sessionId,
-        id: message.id,
+        id: queued.id,
       });
     }
 
@@ -499,8 +514,8 @@ class HttpStreamTransport {
       }
       void response.body?.cancel().catch(() => {});
 
-      if (!("method" in message) && "id" in message) {
-        const key = messageIdKey(message.id);
+      if (queued.kind === "response") {
+        const key = messageIdKey(queued.id);
         if (key) {
           this.pendingResponseSessions.delete(key);
         }
@@ -519,19 +534,18 @@ class HttpStreamTransport {
 
       if (sessionId && isSessionConflict(error)) {
         this.failSession(sessionId, error);
-        this.dropSessionMessage(message, error);
+        this.dropSessionMessage(queued, error);
         return;
       }
 
       if (
         error instanceof HttpResponseError &&
         !CONNECTION_FAILURE_STATUSES.has(error.status) &&
-        "method" in message &&
-        "id" in message
+        queued.kind === "request"
       ) {
         // Reject only this request without poisoning the shared writable stream.
         if (isStillPending) {
-          this.enqueueRequestError(message.id, error);
+          this.enqueueRequestError(queued.id, error);
         }
         return;
       }
@@ -830,19 +844,19 @@ class HttpStreamTransport {
    * session they belong to is already gone, so they are discarded.
    */
   private dropSessionMessage(
-    message: AnyMessage,
+    queued: QueuedMessage,
     error: HttpResponseError,
   ): void {
-    if (!("id" in message)) {
+    if (queued.kind === "notification") {
       return;
     }
 
-    if ("method" in message) {
-      this.enqueueRequestError(message.id, error);
+    if (queued.kind === "request") {
+      this.enqueueRequestError(queued.id, error);
       return;
     }
 
-    const key = messageIdKey(message.id);
+    const key = messageIdKey(queued.id);
     if (key) {
       this.pendingResponseSessions.delete(key);
     }
@@ -899,48 +913,36 @@ class HttpStreamTransport {
     this.drainController.abort();
     this.abortRequestPosts();
 
-    if (!(await this.waitForQueuedMessages())) {
-      // Failing the transport aborts the POSTs that are still in flight.
-      this.errorReadable(
-        new Error(
-          `ACP HTTP stream did not send its queued messages within ${CLOSE_TIMEOUT_MS} ms of closing`,
-        ),
-      );
-      this.hasDiscardedMessages = true;
-    }
-
-    await this.close();
-
-    if (this.failure && this.hasDiscardedMessages) {
-      throw this.failure.error;
-    }
-  }
-
-  /**
-   * Resolves `true` once every queued message was sent or discarded, or
-   * `false` if that takes longer than `CLOSE_TIMEOUT_MS`. Once the transport
-   * closes or fails, the remaining messages are discarded without being sent.
-   */
-  private async waitForQueuedMessages(): Promise<boolean> {
-    if (this.writeLanes.size === 0) {
-      return true;
-    }
-
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<false>((resolve) => {
       timer = setTimeout(() => resolve(false), CLOSE_TIMEOUT_MS);
     });
-    const sent = (async () => {
-      while (this.writeLanes.size > 0) {
-        await Promise.all(this.writeLanes.values());
-      }
-      return true;
-    })();
-
     try {
-      return await Promise.race([sent, timedOut]);
+      // Once the transport closes or fails, the remaining messages are
+      // discarded without being sent, so this ends promptly then.
+      while (this.writeLanes.size > 0) {
+        const sent = Promise.all(this.writeLanes.values()).then(() => true);
+        if (!(await Promise.race([sent, timedOut]))) {
+          // Failing the transport aborts the POSTs that are still in flight.
+          this.errorReadable(
+            new Error(
+              `ACP HTTP stream did not send its queued messages within ${CLOSE_TIMEOUT_MS} ms of closing`,
+            ),
+          );
+          this.hasDiscardedMessages = true;
+          break;
+        }
+      }
     } finally {
       clearTimeout(timer);
+    }
+
+    // Closing stops writes in the same step that found the queue empty, so a
+    // message written after that is rejected rather than discarded.
+    await this.close();
+
+    if (this.failure && this.hasDiscardedMessages) {
+      throw this.failure.error;
     }
   }
 
@@ -982,21 +984,37 @@ class HttpStreamTransport {
       return;
     }
 
-    const response = await this.fetchRequest({
-      method: "DELETE",
-      headers: {
-        [HEADER_CONNECTION_ID]: connectionId,
-      },
-    });
+    // A DELETE that never finishes would keep the close waiting forever.
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), CLOSE_TIMEOUT_MS);
+    try {
+      const response = await this.fetchRequest({
+        method: "DELETE",
+        headers: {
+          [HEADER_CONNECTION_ID]: connectionId,
+        },
+        signal: timeout.signal,
+      });
 
-    if (!response.ok) {
-      throw await httpError(
-        "ACP DELETE failed",
-        response,
-        this.maxMessageBytes,
-      );
+      if (!response.ok) {
+        throw await httpError(
+          "ACP DELETE failed",
+          response,
+          this.maxMessageBytes,
+        );
+      }
+      void response.body?.cancel().catch(() => {});
+    } catch (error) {
+      if (timeout.signal.aborted) {
+        throw new Error(
+          `ACP DELETE did not finish within ${CLOSE_TIMEOUT_MS} ms`,
+          { cause: error },
+        );
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    void response.body?.cancel().catch(() => {});
   }
 
   private clearOwnedCookieStore(): void {
@@ -1116,6 +1134,23 @@ function isSessionConflict(error: unknown): error is HttpResponseError {
 /** Requests need their responses to be received, unlike other messages. */
 function isOutgoingRequest(message: AnyMessage): message is AnyRequest {
   return "method" in message && "id" in message;
+}
+
+function toQueuedMessage(
+  message: AnyMessage,
+  body: string,
+  sessionId: string | undefined,
+): QueuedMessage {
+  if (isOutgoingRequest(message)) {
+    const { method, id } = message;
+    return { kind: "request", method, id, body, sessionId };
+  }
+
+  if ("method" in message) {
+    return { kind: "notification", method: message.method, body, sessionId };
+  }
+
+  return { kind: "response", id: message.id, body, sessionId };
 }
 
 function parseErrorBody(body: string): unknown {
