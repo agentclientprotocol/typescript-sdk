@@ -1748,61 +1748,69 @@ describe("createHttpStream", () => {
     }
   });
 
-  it("sends queued messages before closing the writable", async () => {
-    const releasePrompt = createDeferred<void>();
-    const controlledFetch = createControlledFetch({
-      holdPost: (request) =>
-        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
-    });
-    const stream = createHttpStream("https://agent.example/acp", {
-      fetch: controlledFetch.fetch,
-    });
-    const writer = stream.writable.getWriter();
-    const reader = stream.readable.getReader();
-
-    try {
-      await writer.write(initializeRequest);
-      await readMessage(reader);
-      await controlledFetch.sendSse(0, sessionNewResponse);
-      await readMessage(reader);
-
-      await writer.write(promptRequest);
-      await writer.write({
-        jsonrpc: "2.0",
-        method: "session/cancel",
-        params: { sessionId: "session-1" },
+  it.each(["closing the writable", "cancelling the readable"] as const)(
+    "sends queued notifications but not requests when %s",
+    async (how) => {
+      const releaseFirst = createDeferred<void>();
+      const controlledFetch = createControlledFetch({
+        holdPost: (request) =>
+          JSON.parse(request.body).params?._meta?.first === true
+            ? releaseFirst.promise
+            : undefined,
       });
-      const close = writer.close();
-      await nextTask();
+      const stream = createHttpStream("https://agent.example/acp", {
+        fetch: controlledFetch.fetch,
+      });
+      const writer = stream.writable.getWriter();
+      const reader = stream.readable.getReader();
+      const cancelNotification = (meta: Record<string, unknown>) =>
+        ({
+          jsonrpc: "2.0",
+          method: "session/cancel",
+          params: { sessionId: "session-1", _meta: meta },
+        }) satisfies AnyMessage;
 
-      expect(
-        controlledFetch.requests.some((request) => request.method === "DELETE"),
-      ).toBe(false);
+      try {
+        await writer.write(initializeRequest);
+        await readMessage(reader);
+        await controlledFetch.sendSse(0, sessionNewResponse);
+        await readMessage(reader);
 
-      releasePrompt.resolve();
-      await close;
+        await writer.write(cancelNotification({ first: true }));
+        await writer.write(promptRequest);
+        await writer.write(cancelNotification({ first: false }));
+        const close =
+          how === "closing the writable" ? writer.close() : reader.cancel();
+        await nextTask();
 
-      expect(
-        controlledFetch.requests
-          .slice(-3)
-          .map((request) =>
-            request.method === "POST"
-              ? JSON.parse(request.body).method
-              : request.method,
+        expect(
+          controlledFetch.requests.some(
+            (request) => request.method === "DELETE",
           ),
-      ).toEqual(["session/prompt", "session/cancel", "DELETE"]);
-    } finally {
-      releasePrompt.resolve();
-      reader.releaseLock();
-      writer.releaseLock();
-    }
-  });
+        ).toBe(false);
 
-  it("sends queued messages before closing when the readable is cancelled", async () => {
-    const releasePrompt = createDeferred<void>();
+        releaseFirst.resolve();
+        await close;
+
+        // The prompt's response could no longer be received, so it is dropped.
+        expect(postedIds(controlledFetch.requests)).toEqual([
+          "session/cancel",
+          "session/cancel",
+        ]);
+        expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
+      } finally {
+        releaseFirst.resolve();
+        writer.releaseLock();
+        await closeStream(stream);
+      }
+    },
+  );
+
+  it("drops a request that is being POSTed when the connection closes", async () => {
+    const neverReleased = createDeferred<void>();
     const controlledFetch = createControlledFetch({
       holdPost: (request) =>
-        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
+        JSON.parse(request.body).id === 2 ? neverReleased.promise : undefined,
     });
     const stream = createHttpStream("https://agent.example/acp", {
       fetch: controlledFetch.fetch,
@@ -1822,23 +1830,20 @@ describe("createHttpStream", () => {
         method: "session/cancel",
         params: { sessionId: "session-1" },
       });
-      const cancel = reader.cancel();
-      await nextTask();
+      await waitForRequests(controlledFetch.requests, 4);
+      const promptPost = requestAt(controlledFetch.requests, 3);
+      expect(promptPost.signal?.aborted).toBe(false);
 
-      expect(
-        controlledFetch.requests.some((request) => request.method === "DELETE"),
-      ).toBe(false);
+      // Closing does not wait for the prompt's POST, which never returns.
+      await reader.cancel();
 
-      releasePrompt.resolve();
-      await cancel;
-
+      expect(promptPost.signal?.aborted).toBe(true);
       expect(postedIds(controlledFetch.requests)).toEqual([
         2,
         "session/cancel",
       ]);
       expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
     } finally {
-      releasePrompt.resolve();
       writer.releaseLock();
       await closeStream(stream);
     }
@@ -1874,7 +1879,11 @@ describe("createHttpStream", () => {
         method: "session/cancel",
         params: { sessionId: "session-1" },
       });
-      await writer.write(promptRequest);
+      await writer.write({
+        jsonrpc: "2.0",
+        method: "session/cancel",
+        params: { sessionId: "session-1" },
+      });
       const close = writer.close();
       close.catch(() => undefined);
       await nextTask();
@@ -2360,7 +2369,14 @@ function createControlledFetch(
 
       const recorded = requests[requests.length - 1];
       if (method === "POST" && recorded) {
-        await options.holdPost?.(recorded);
+        const signal = init?.signal;
+        await Promise.race([
+          options.holdPost?.(recorded),
+          new Promise((resolve) => {
+            signal?.addEventListener("abort", resolve, { once: true });
+          }),
+        ]);
+        signal?.throwIfAborted();
       }
 
       const override =

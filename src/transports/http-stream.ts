@@ -106,10 +106,12 @@ export {
  * Apart from `initialize`, a write to `writable` resolves once the message
  * is queued, not once the agent has accepted it. A delivery failure is
  * reported on `readable`, as described below, and later writes reject with
- * it. Closing `writable` or cancelling `readable` sends the queued messages
- * before closing the connection, and rejects if a failure discarded some of
- * them. Aborting `writable` discards the queued messages and aborts the POSTs
- * in flight.
+ * it. Closing `writable` or cancelling `readable` sends the queued
+ * notifications and responses before closing the connection, and rejects if a
+ * failure discarded some of them. Requests that are still queued or being
+ * POSTed are dropped instead, because their responses could no longer be
+ * received. Aborting `writable` discards every queued message and aborts the
+ * POSTs in flight.
  *
  * ACP v1 reconnect creates a new transport connection; callers should save the
  * ACP `sessionId`, create a new stream with the same auth headers/cookie store,
@@ -166,7 +168,11 @@ class HttpStreamTransport {
     ReadableStreamDefaultController<AnyMessage> | undefined;
   private readonly readableFailure = failureAfterQueued<AnyMessage>();
   private connectionId: string | undefined;
+  /** Aborts for the request POSTs in flight, which closing drops. */
+  private readonly requestPostAborts = new Set<AbortController>();
   private isClosed = false;
+  /** Set once the caller started closing: queued requests are dropped. */
+  private isDraining = false;
   /** Set once a failure, rather than the caller, closed the transport. */
   private failure: { readonly error: unknown } | undefined;
 
@@ -361,6 +367,11 @@ class HttpStreamTransport {
       throw new Error("ACP HTTP stream is not initialized");
     }
 
+    const isRequest = "method" in message && "id" in message;
+    if (isRequest && this.isDraining) {
+      return;
+    }
+
     if (sessionId) {
       if ("method" in message && SESSION_REATTACH_METHODS.has(message.method)) {
         this.sessionErrors.delete(sessionId);
@@ -374,6 +385,11 @@ class HttpStreamTransport {
         }
 
         this.dropSessionMessage(message, error);
+        return;
+      }
+
+      // Closing may have started while the session stream was opening.
+      if (isRequest && this.isDraining) {
         return;
       }
     }
@@ -390,6 +406,12 @@ class HttpStreamTransport {
       });
     }
 
+    // A request's POST can be dropped on its own when the caller closes.
+    const requestPostAbort = isRequest ? new AbortController() : undefined;
+    if (requestPostAbort) {
+      this.requestPostAborts.add(requestPostAbort);
+    }
+
     try {
       const response = await this.fetchRequest({
         method: "POST",
@@ -399,7 +421,7 @@ class HttpStreamTransport {
           ...(sessionId ? { [HEADER_SESSION_ID]: sessionId } : {}),
         },
         body: JSON.stringify(message),
-        signal: this.abortController.signal,
+        signal: requestPostAbort?.signal ?? this.abortController.signal,
       });
 
       if (!response.ok) {
@@ -425,6 +447,11 @@ class HttpStreamTransport {
         ? this.pendingSessionRequests.delete(pendingSessionRequestKey)
         : true;
 
+      // The request was dropped because the transport is closing or closed.
+      if (requestPostAbort?.signal.aborted) {
+        return;
+      }
+
       if (sessionId && isSessionConflict(error)) {
         this.failSession(sessionId, error);
         this.dropSessionMessage(message, error);
@@ -446,6 +473,10 @@ class HttpStreamTransport {
 
       this.errorReadable(error);
       throw error;
+    } finally {
+      if (requestPostAbort) {
+        this.requestPostAborts.delete(requestPostAbort);
+      }
     }
   }
 
@@ -770,20 +801,32 @@ class HttpStreamTransport {
     return requestHeaders;
   }
 
-  /** Sends the messages that are still queued, then closes. */
+  /**
+   * Sends the notifications and responses that are still queued, then closes.
+   * Requests are dropped: nothing would be left to receive their responses.
+   */
   private async closeAfterDraining(): Promise<void> {
     const hadFailed = this.failure !== undefined;
+
+    this.isDraining = true;
+    this.abortRequestPosts();
 
     while (this.writeLanes.size > 0 && !this.isClosed) {
       await Promise.all(this.writeLanes.values());
     }
 
-    // A failure while draining discarded the messages that were still queued.
+    // A failure while draining discarded the messages it had yet to send.
     if (!hadFailed && this.failure) {
       throw this.failure.error;
     }
 
     await this.close();
+  }
+
+  private abortRequestPosts(): void {
+    for (const requestPostAbort of this.requestPostAborts) {
+      requestPostAbort.abort();
+    }
   }
 
   private async close(): Promise<void> {
@@ -793,6 +836,7 @@ class HttpStreamTransport {
 
     this.isClosed = true;
     this.abortController.abort();
+    this.abortRequestPosts();
 
     try {
       await this.deleteConnection();
@@ -851,6 +895,7 @@ class HttpStreamTransport {
     this.isClosed = true;
     this.failure = { error };
     this.abortController.abort();
+    this.abortRequestPosts();
     void this.deleteConnection(connectionId)
       .catch(() => undefined)
       .finally(() => {
