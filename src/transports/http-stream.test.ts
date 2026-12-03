@@ -130,6 +130,24 @@ const secondSessionNewResponse = {
   },
 } satisfies AnyMessage;
 
+const sessionCancelNotification = {
+  jsonrpc: "2.0",
+  method: "session/cancel",
+  params: { sessionId: "session-1" },
+} satisfies AnyMessage;
+
+const sessionUpdateNotification = {
+  jsonrpc: "2.0",
+  method: "session/update",
+  params: {
+    sessionId: "session-1",
+    update: {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Hello" },
+    },
+  },
+} satisfies AnyMessage;
+
 function secondSessionPrompt(id: number): AnyMessage {
   return {
     ...promptRequest,
@@ -815,6 +833,8 @@ describe("createHttpStream", () => {
       await controlledFetch.sendSse(0, sessionNewResponse);
       await readMessage(reader);
       await writer.write(promptRequest);
+      // Closing drops a request that has not been POSTed yet.
+      await waitForRequests(controlledFetch.requests, 4);
       await writer.close();
 
       expect(requestAt(controlledFetch.requests, 0).credentials).toBe(
@@ -1849,7 +1869,7 @@ describe("createHttpStream", () => {
     }
   });
 
-  it("rejects close and later writes when a failure discards queued messages", async () => {
+  it("rejects close when a failure while closing discards queued notifications", async () => {
     const releaseCancel = createDeferred<void>();
     const controlledFetch = createControlledFetch({
       holdPost: (request) =>
@@ -1920,6 +1940,257 @@ describe("createHttpStream", () => {
     expect(wasAbortedBeforeAccepted).toBe(false);
     expect(postedIds(controlledFetch.requests)).toEqual(["session/cancel"]);
     expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
+  });
+
+  it("rejects close when a failure before closing discarded queued notifications", async () => {
+    const releaseCancel = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).method === "session/cancel"
+          ? releaseCancel.promise
+          : undefined,
+      respond: (request) =>
+        request.method === "POST" &&
+        JSON.parse(request.body).method === "session/cancel"
+          ? new Response("expired", { status: 401 })
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(sessionCancelNotification);
+      await writer.write(sessionCancelNotification);
+      releaseCancel.resolve();
+      await expect(reader.read()).rejects.toThrow("ACP POST failed: 401");
+
+      await expect(writer.close()).rejects.toThrow("ACP POST failed: 401");
+      expect(postedIds(controlledFetch.requests)).toEqual(["session/cancel"]);
+    } finally {
+      releaseCancel.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+    }
+  });
+
+  it("rejects writes after a failure with that failure", async () => {
+    const controlledFetch = createControlledFetch({
+      respond: (request) =>
+        request.method === "POST"
+          ? new Response("expired", { status: 401 })
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(sessionCancelNotification);
+      await expect(reader.read()).rejects.toThrow("ACP POST failed: 401");
+
+      await expect(writer.write(sessionCancelNotification)).rejects.toThrow(
+        "ACP POST failed: 401",
+      );
+    } finally {
+      reader.releaseLock();
+      writer.releaseLock();
+    }
+  });
+
+  it("sends queued notifications when messages arrive after the readable is cancelled", async () => {
+    const releaseCancel = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).method === "session/cancel"
+          ? releaseCancel.promise
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(sessionCancelNotification);
+      await writer.write(sessionCancelNotification);
+      const cancel = reader.cancel();
+      await nextTask();
+
+      // Nothing reads these any more, so they are dropped.
+      await controlledFetch.sendSse(1, sessionUpdateNotification);
+      await controlledFetch.sendSse(1, {
+        jsonrpc: "2.0",
+        id: 2,
+        result: { stopReason: "cancelled" },
+      });
+      await nextTask();
+
+      releaseCancel.resolve();
+      await cancel;
+
+      expect(postedIds(controlledFetch.requests)).toEqual([
+        "session/cancel",
+        "session/cancel",
+      ]);
+      expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
+    } finally {
+      releaseCancel.resolve();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("does not wait for a session stream to open for a request that closing drops", async () => {
+    const neverOpened = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      sseResponseDelays: new Map([[1, neverOpened.promise]]),
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+
+      await writer.write(loadSessionRequest);
+      await nextTask();
+      await reader.cancel();
+
+      expect(postedIds(controlledFetch.requests)).toEqual([]);
+      expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
+    } finally {
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("lets aborting the writable interrupt a close that waits for a POST", async () => {
+    const neverReleased = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).method === "session/cancel"
+          ? neverReleased.promise
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(sessionCancelNotification);
+      await waitForRequests(controlledFetch.requests, 4);
+      const cancelPost = requestAt(controlledFetch.requests, 3);
+      const close = writer.close();
+      await nextTask();
+
+      await writer.abort();
+      await close;
+
+      expect(cancelPost.signal?.aborted).toBe(true);
+      expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
+    } finally {
+      reader.releaseLock();
+      writer.releaseLock();
+    }
+  });
+
+  it("does not POST a request whose session stream opens after the writable is aborted", async () => {
+    const releaseSessionSse = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      sseResponseDelays: new Map([[1, releaseSessionSse.promise]]),
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(promptRequest);
+      await nextTask();
+      await writer.abort();
+
+      releaseSessionSse.resolve();
+      await nextTask();
+
+      expect(postedIds(controlledFetch.requests)).toEqual([]);
+    } finally {
+      releaseSessionSse.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+    }
+  });
+
+  it("rejects a request written after the readable is cancelled", async () => {
+    const releaseCancel = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).method === "session/cancel"
+          ? releaseCancel.promise
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(sessionCancelNotification);
+      const cancel = reader.cancel();
+
+      await expect(writer.write(promptRequest)).rejects.toThrow(
+        "ACP HTTP stream is closing",
+      );
+
+      releaseCancel.resolve();
+      await cancel;
+      expect(postedIds(controlledFetch.requests)).toEqual(["session/cancel"]);
+    } finally {
+      releaseCancel.resolve();
+      writer.releaseLock();
+    }
   });
 
   it("runs initialize, newSession, and prompt through a client connection", async () => {
