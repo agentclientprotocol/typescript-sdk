@@ -230,6 +230,7 @@ export type {
   AnyResponse,
   ErrorResponse,
   JsonRpcId,
+  JsonRpcRequestIdGenerator,
   MaybePromise,
   Result,
   SendRequestOptions,

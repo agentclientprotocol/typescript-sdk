@@ -25,6 +25,7 @@ import type {
   IncomingMessage,
   JsonRpcId,
   JsonRpcHandler,
+  JsonRpcRequestIdGenerator,
   MaybePromise,
   SendRequestOptions,
 } from "../core/jsonrpc.js";
@@ -163,6 +164,16 @@ export interface ClientConnection extends AcpConnection {
    * Context for calling agent-side ACP methods.
    */
   readonly agent: ClientContext;
+}
+
+export interface AcpConnectionOptions {
+  /**
+   * Allocates IDs for JSON-RPC requests sent by this app-side connection.
+   *
+   * Most users should not need this. HTTP server integrations use it to keep
+   * server-originated request IDs unique across distributed server instances.
+   */
+  readonly requestIdGenerator?: JsonRpcRequestIdGenerator;
 }
 
 class AcpContext {
@@ -1786,7 +1797,7 @@ const appBuilder = Symbol("appBuilder");
 const runAgentConnectHandlers = Symbol("runAgentConnectHandlers");
 const runClientConnectHandlers = Symbol("runClientConnectHandlers");
 
-type AppConnectOptions = {
+type AppConnectOptions = AcpConnectionOptions & {
   readonly deferConnectHandlers?: boolean;
 };
 
@@ -1872,8 +1883,12 @@ export class AgentApp {
   connectWith<T>(
     target: Stream | ClientApp,
     op: (context: AgentContext) => MaybePromise<T>,
+    options: AcpConnectionOptions = {},
   ): Promise<T> {
-    const { rawConnection, connection } = this.connectConnection(target);
+    const { rawConnection, connection } = this.connectConnection(
+      target,
+      options,
+    );
     return rawConnection.runUntil(() => op(connection.client));
   }
 
@@ -2073,7 +2088,7 @@ export class AgentApp {
     options: AppConnectOptions = {},
   ): AgentConnectionState {
     if (isStream(target)) {
-      const state = this.openStreamConnection(target);
+      const state = this.openStreamConnection(target, options);
       if (!options.deferConnectHandlers) {
         this[runAgentConnectHandlers](state.connection);
       }
@@ -2101,8 +2116,13 @@ export class AgentApp {
     return state;
   }
 
-  private openStreamConnection(stream: Stream): AgentConnectionState {
-    const rawConnection = this.builder.connect(stream);
+  private openStreamConnection(
+    stream: Stream,
+    options: AcpConnectionOptions = {},
+  ): AgentConnectionState {
+    const rawConnection = this.builder.connect(stream, {
+      requestIdGenerator: options.requestIdGenerator,
+    });
     return {
       rawConnection,
       connection: agentConnection(rawConnection, this.connectHandlers),
