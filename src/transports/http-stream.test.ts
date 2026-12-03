@@ -21,6 +21,7 @@ import type {
   RequestPermissionRequest,
   SessionNotification,
 } from "../v1/stable/acp.js";
+import { ConnectionBuilder } from "../core/jsonrpc.js";
 import type { AnyMessage } from "../core/jsonrpc.js";
 
 const initializeRequest = {
@@ -119,6 +120,14 @@ const connectionScopedServerRequest = {
   id: 99,
   method: "connection/example",
   params: {},
+} satisfies AnyMessage;
+
+const secondSessionNewResponse = {
+  jsonrpc: "2.0",
+  id: 10,
+  result: {
+    sessionId: "session-2",
+  },
 } satisfies AnyMessage;
 
 function secondSessionPrompt(id: number): AnyMessage {
@@ -366,6 +375,7 @@ describe("createHttpStream", () => {
       expect(sessionGet.headers.get(HEADER_SESSION_ID)).toBe("session-1");
 
       await writer.write(promptRequest);
+      await waitForRequests(controlledFetch.requests, 4);
 
       const promptPost = requestAt(controlledFetch.requests, 3);
       expect(promptPost.method).toBe("POST");
@@ -483,8 +493,9 @@ describe("createHttpStream", () => {
       await readMessage(reader);
       await controlledFetch.closeSse(1);
       await flushMicrotasks();
-      const promptWrite = writer.write(promptRequest);
-      await flushMicrotasks();
+      await writer.write(promptRequest);
+      await waitForRequests(controlledFetch.requests, 4);
+      await nextTask();
 
       const reopenedSessionGet = requestAt(controlledFetch.requests, 3);
       expect(reopenedSessionGet.method).toBe("GET");
@@ -497,7 +508,7 @@ describe("createHttpStream", () => {
       expect(controlledFetch.requests).toHaveLength(4);
 
       reopenedSessionSseResponse.resolve();
-      await promptWrite;
+      await waitForRequests(controlledFetch.requests, 5);
 
       const promptPost = requestAt(controlledFetch.requests, 4);
       expect(promptPost.method).toBe("POST");
@@ -523,6 +534,8 @@ describe("createHttpStream", () => {
       await controlledFetch.sendSse(0, sessionNewResponse);
       await readMessage(reader);
       await writer.write(promptRequest);
+      await waitForRequests(controlledFetch.requests, 4);
+      await nextTask();
       await controlledFetch.closeSse(1);
 
       expect(await readMessage(reader)).toEqual({
@@ -536,6 +549,7 @@ describe("createHttpStream", () => {
       ).toBe(false);
 
       await writer.write({ ...promptRequest, id: 4 });
+      await waitForRequests(controlledFetch.requests, 6);
       const reopenedSessionGet = requestAt(controlledFetch.requests, 4);
       expect(reopenedSessionGet.method).toBe("GET");
       expect(reopenedSessionGet.headers.get(HEADER_SESSION_ID)).toBe(
@@ -561,6 +575,7 @@ describe("createHttpStream", () => {
       await writer.write(initializeRequest);
       await readMessage(reader);
       await writer.write(loadSessionRequest);
+      await waitForRequests(controlledFetch.requests, 4);
 
       const sessionGet = requestAt(controlledFetch.requests, 2);
       const loadPost = requestAt(controlledFetch.requests, 3);
@@ -680,6 +695,7 @@ describe("createHttpStream", () => {
         method: "session/cancel",
         params: { sessionId: "session-2" },
       });
+      await nextTask();
       expect(controlledFetch.requests).toHaveLength(requestCount);
       expect(sessionGets("session-2")).toHaveLength(1);
 
@@ -704,6 +720,7 @@ describe("createHttpStream", () => {
         id: 7,
         params: { ...loadSessionRequest.params, sessionId: "session-2" },
       });
+      await waitForRequests(controlledFetch.requests, requestCount + 2);
       expect(sessionGets("session-2")).toHaveLength(2);
       const loadPost = requestAt(
         controlledFetch.requests,
@@ -756,12 +773,14 @@ describe("createHttpStream", () => {
         controlledFetch.requests.some((request) => request.method === "DELETE"),
       ).toBe(false);
 
+      const requestCount = controlledFetch.requests.length;
       await writer.write({
         jsonrpc: "2.0",
         id: 8,
         method: "session/resume",
         params: { sessionId: "session-1", cwd: "/tmp" },
       });
+      await waitForRequests(controlledFetch.requests, requestCount + 2);
       const resumeGet = requestAt(
         controlledFetch.requests,
         controlledFetch.requests.length - 2,
@@ -1115,7 +1134,7 @@ describe("createHttpStream", () => {
     }
   });
 
-  it("aborts in-flight connected POSTs when closed", async () => {
+  it("aborts in-flight POSTs and drops queued messages when the writable is aborted", async () => {
     const connectedPostAborted = createDeferred<void>();
     const requests: RecordedRequest[] = [];
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -1168,8 +1187,9 @@ describe("createHttpStream", () => {
       await writer.write(initializeRequest);
       await readMessage(reader);
 
-      const write = writer.write(sessionNewRequest);
-      await flushMicrotasks();
+      await writer.write(sessionNewRequest);
+      await writer.write({ ...sessionNewRequest, id: 11 });
+      await waitForRequests(requests, 3);
 
       const postRequest = requestAt(requests, 2);
       expect(postRequest.method).toBe("POST");
@@ -1178,13 +1198,14 @@ describe("createHttpStream", () => {
       );
       expect(postRequest.signal?.aborted).toBe(false);
 
-      const cancel = reader.cancel();
+      const abort = writer.abort();
       await connectedPostAborted.promise;
 
       expect(postRequest.signal?.aborted).toBe(true);
-      await expect(write).rejects.toThrow("connected POST aborted");
-      await cancel;
+      await abort;
+      await nextTask();
 
+      expect(requests).toHaveLength(4);
       const deleteRequest = requestAt(requests, 3);
       expect(deleteRequest.method).toBe("DELETE");
       expect(deleteRequest.headers.get(HEADER_CONNECTION_ID)).toBe(
@@ -1241,7 +1262,9 @@ describe("createHttpStream", () => {
       await controlledFetch.sendSse(1, promptResponse);
       expect(await readMessage(reader)).toEqual(promptResponse);
 
+      const requestCount = controlledFetch.requests.length;
       await writer.write({ ...promptRequest, id: 5 });
+      await waitForRequests(controlledFetch.requests, requestCount + 1);
       const nextPost = requestAt(
         controlledFetch.requests,
         controlledFetch.requests.length - 1,
@@ -1271,11 +1294,14 @@ describe("createHttpStream", () => {
         await writer.write(initializeRequest);
         await readMessage(reader);
 
-        await expect(writer.write(sessionNewRequest)).rejects.toThrow(
+        await writer.write(sessionNewRequest);
+        await expect(reader.read()).rejects.toThrow(
           `ACP POST failed: ${status}`,
         );
         expect(requestAt(controlledFetch.requests, 3).method).toBe("DELETE");
-        await expect(reader.read()).rejects.toThrow("ACP POST failed");
+        await expect(writer.write(sessionNewRequest)).rejects.toThrow(
+          `ACP POST failed: ${status}`,
+        );
       } finally {
         reader.releaseLock();
         writer.releaseLock();
@@ -1302,13 +1328,12 @@ describe("createHttpStream", () => {
       await writer.write(initializeRequest);
       await readMessage(reader);
 
-      await expect(
-        writer.write({
-          jsonrpc: "2.0",
-          method: "session/cancel",
-          params: { sessionId: "session-1" },
-        }),
-      ).rejects.toThrow("ACP POST failed: 500");
+      await writer.write({
+        jsonrpc: "2.0",
+        method: "session/cancel",
+        params: { sessionId: "session-1" },
+      });
+      await expect(reader.read()).rejects.toThrow("ACP POST failed: 500");
       expect(
         controlledFetch.requests.some((request) => request.method === "DELETE"),
       ).toBe(true);
@@ -1409,8 +1434,8 @@ describe("createHttpStream", () => {
       await controlledFetch.sendSse(0, sessionNewResponse);
       await readMessage(reader);
 
-      const write = writer.write(promptRequest);
-      await flushMicrotasks();
+      await writer.write(promptRequest);
+      await waitForRequests(controlledFetch.requests, 4);
       await controlledFetch.closeSse(1);
       expect(await readMessage(reader)).toMatchObject({
         id: 2,
@@ -1418,7 +1443,6 @@ describe("createHttpStream", () => {
       });
 
       releasePost.resolve();
-      await write;
 
       await writer.write({ ...promptRequest, id: 6 });
       expect(await readMessage(reader)).toMatchObject({
@@ -1449,9 +1473,8 @@ describe("createHttpStream", () => {
       await writer.write(initializeRequest);
       await readMessage(reader);
 
-      await expect(writer.write(sessionNewRequest)).rejects.toThrow(
-        "ACP POST failed: 401",
-      );
+      await writer.write(sessionNewRequest);
+      await expect(reader.read()).rejects.toThrow("ACP POST failed: 401");
       const deleteRequest = requestAt(controlledFetch.requests, 3);
       expect(deleteRequest.method).toBe("DELETE");
       expect(deleteRequest.headers.get(HEADER_CONNECTION_ID)).toBe(
@@ -1461,7 +1484,6 @@ describe("createHttpStream", () => {
       await flushMicrotasks();
       expect(sseAt(controlledFetch.sseRequests, 0).signal.aborted).toBe(true);
       expect(clearSpy).toHaveBeenCalledTimes(1);
-      await expect(reader.read()).rejects.toThrow("ACP POST failed");
     } finally {
       clearSpy.mockRestore();
       reader.releaseLock();
@@ -1519,6 +1541,376 @@ describe("createHttpStream", () => {
       writer.releaseLock();
       await closeStream(stream);
     }
+  });
+
+  it("does not hold back other sessions while a session's POST is in flight", async () => {
+    const releasePrompt = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, secondSessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(promptRequest);
+      await writer.write(secondSessionPrompt(5));
+      await writer.write(sessionNewRequest);
+      await nextTask();
+
+      // The first session's POST has not returned, yet the rest were sent.
+      expect(new Set(postedIds(controlledFetch.requests))).toEqual(
+        new Set([2, 5, 1]),
+      );
+    } finally {
+      releasePrompt.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("does not hold back other sessions while a session stream is opening", async () => {
+    const loadedSessionSseResponse = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      sseResponseDelays: new Map([[2, loadedSessionSseResponse.promise]]),
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(loadSessionRequest);
+      await writer.write(promptRequest);
+      await nextTask();
+
+      expect(postedIds(controlledFetch.requests)).toEqual([2]);
+
+      loadedSessionSseResponse.resolve();
+      await nextTask();
+
+      expect(postedIds(controlledFetch.requests)).toEqual([2, 3]);
+    } finally {
+      loadedSessionSseResponse.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("posts a session's messages one at a time in write order", async () => {
+    const releasePrompt = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(promptRequest);
+      await writer.write({
+        jsonrpc: "2.0",
+        method: "session/cancel",
+        params: { sessionId: "session-1" },
+      });
+      await writer.write({ ...promptRequest, id: 4 });
+      await nextTask();
+
+      expect(postedIds(controlledFetch.requests)).toEqual([2]);
+
+      releasePrompt.resolve();
+      await nextTask();
+
+      expect(postedIds(controlledFetch.requests)).toEqual([
+        2,
+        "session/cancel",
+        4,
+      ]);
+    } finally {
+      releasePrompt.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("posts session-less messages one at a time in write order", async () => {
+    const releaseSessionNew = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).id === 1
+          ? releaseSessionNew.promise
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+
+      await writer.write(sessionNewRequest);
+      await writer.write({ ...sessionNewRequest, id: 11 });
+      await nextTask();
+
+      expect(postedIds(controlledFetch.requests)).toEqual([1]);
+
+      releaseSessionNew.resolve();
+      await nextTask();
+
+      expect(postedIds(controlledFetch.requests)).toEqual([1, 11]);
+    } finally {
+      releaseSessionNew.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("sends $/cancel_request after the request it cancels", async () => {
+    const releasePrompt = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(promptRequest);
+      await writer.write({
+        jsonrpc: "2.0",
+        method: "$/cancel_request",
+        params: { requestId: 2 },
+      });
+      await writer.write(sessionNewRequest);
+      await nextTask();
+
+      // Other session-less messages are not held back with the cancellation.
+      expect(new Set(postedIds(controlledFetch.requests))).toEqual(
+        new Set([2, 1]),
+      );
+
+      releasePrompt.resolve();
+      await nextTask();
+
+      expect(postedIds(controlledFetch.requests)).toHaveLength(3);
+      expect(postedIds(controlledFetch.requests).at(-1)).toBe(
+        "$/cancel_request",
+      );
+      const cancelPost = requestAt(
+        controlledFetch.requests,
+        controlledFetch.requests.length - 1,
+      );
+      expect(cancelPost.headers.has(HEADER_SESSION_ID)).toBe(false);
+    } finally {
+      releasePrompt.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("sends queued messages before closing the writable", async () => {
+    const releasePrompt = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(promptRequest);
+      await writer.write({
+        jsonrpc: "2.0",
+        method: "session/cancel",
+        params: { sessionId: "session-1" },
+      });
+      const close = writer.close();
+      await nextTask();
+
+      expect(
+        controlledFetch.requests.some((request) => request.method === "DELETE"),
+      ).toBe(false);
+
+      releasePrompt.resolve();
+      await close;
+
+      expect(
+        controlledFetch.requests
+          .slice(-3)
+          .map((request) =>
+            request.method === "POST"
+              ? JSON.parse(request.body).method
+              : request.method,
+          ),
+      ).toEqual(["session/prompt", "session/cancel", "DELETE"]);
+    } finally {
+      releasePrompt.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+    }
+  });
+
+  it("sends queued messages before closing when the readable is cancelled", async () => {
+    const releasePrompt = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).id === 2 ? releasePrompt.promise : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write(promptRequest);
+      await writer.write({
+        jsonrpc: "2.0",
+        method: "session/cancel",
+        params: { sessionId: "session-1" },
+      });
+      const cancel = reader.cancel();
+      await nextTask();
+
+      expect(
+        controlledFetch.requests.some((request) => request.method === "DELETE"),
+      ).toBe(false);
+
+      releasePrompt.resolve();
+      await cancel;
+
+      expect(postedIds(controlledFetch.requests)).toEqual([
+        2,
+        "session/cancel",
+      ]);
+      expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
+    } finally {
+      releasePrompt.resolve();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
+  it("rejects close and later writes when a failure discards queued messages", async () => {
+    const releaseCancel = createDeferred<void>();
+    const controlledFetch = createControlledFetch({
+      holdPost: (request) =>
+        JSON.parse(request.body).method === "session/cancel"
+          ? releaseCancel.promise
+          : undefined,
+      respond: (request) =>
+        request.method === "POST" &&
+        JSON.parse(request.body).method === "session/cancel"
+          ? new Response("expired", { status: 401 })
+          : undefined,
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      await readMessage(reader);
+      await controlledFetch.sendSse(0, sessionNewResponse);
+      await readMessage(reader);
+
+      await writer.write({
+        jsonrpc: "2.0",
+        method: "session/cancel",
+        params: { sessionId: "session-1" },
+      });
+      await writer.write(promptRequest);
+      const close = writer.close();
+      close.catch(() => undefined);
+      await nextTask();
+      releaseCancel.resolve();
+
+      await expect(close).rejects.toThrow("ACP POST failed: 401");
+      await expect(reader.read()).rejects.toThrow("ACP POST failed: 401");
+      expect(postedIds(controlledFetch.requests)).toEqual(["session/cancel"]);
+    } finally {
+      releaseCancel.resolve();
+      reader.releaseLock();
+      writer.releaseLock();
+    }
+  });
+
+  it("delivers a notification sent just before the connection closes", async () => {
+    let wasAbortedBeforeAccepted: boolean | undefined;
+    const controlledFetch = createControlledFetch({
+      holdPost: async (request) => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        wasAbortedBeforeAccepted = request.signal?.aborted;
+      },
+    });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
+    const conn = new ConnectionBuilder().connect(stream);
+
+    await conn.sendRequest("initialize", initializeRequest.params);
+    await conn.sendNotification("session/cancel", { sessionId: "session-1" });
+    conn.close();
+    await waitForRequests(controlledFetch.requests, 5);
+
+    expect(wasAbortedBeforeAccepted).toBe(false);
+    expect(postedIds(controlledFetch.requests)).toEqual(["session/cancel"]);
+    expect(controlledFetch.requests.at(-1)?.method).toBe("DELETE");
   });
 
   it("runs initialize, newSession, and prompt through a client connection", async () => {
@@ -1901,6 +2293,8 @@ interface ControlledFetchOptions {
   readonly postBody?: string;
   readonly deleteError?: Error;
   readonly sseResponseDelays?: ReadonlyMap<number, Promise<void>>;
+  /** Delays the response to a connected POST until the returned promise settles. */
+  readonly holdPost?: (request: RecordedRequest) => Promise<void> | undefined;
   /** Overrides the response for connected requests when it returns one. */
   readonly respond?: (request: RecordedRequest) => Response | undefined;
 }
@@ -1965,6 +2359,10 @@ function createControlledFetch(
       }
 
       const recorded = requests[requests.length - 1];
+      if (method === "POST" && recorded) {
+        await options.holdPost?.(recorded);
+      }
+
       const override =
         recorded && headers.has(HEADER_CONNECTION_ID)
           ? options.respond?.(recorded)
@@ -2080,6 +2478,40 @@ function createDeferred<T>(): {
   });
 
   return { promise, resolve, reject };
+}
+
+/** Lets work that was already queued, such as a POST for a write, run. */
+async function nextTask(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Writes resolve before their POST, so tests wait for the request itself. */
+async function waitForRequests(
+  requests: readonly RecordedRequest[],
+  count: number,
+): Promise<void> {
+  const deadline = Date.now() + 1_000;
+  while (requests.length < count) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `Timed out waiting for ${count} requests, saw ${requests.length}`,
+      );
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+
+function postedIds(requests: readonly RecordedRequest[]): unknown[] {
+  return requests
+    .filter(
+      (request) =>
+        request.method === "POST" && request.headers.has(HEADER_CONNECTION_ID),
+    )
+    .map((request) => {
+      const message = JSON.parse(request.body) as Record<string, unknown>;
+      return message["id"] ?? message["method"];
+    });
 }
 
 async function readMessage(

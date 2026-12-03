@@ -1,4 +1,4 @@
-import { isResponseMessage } from "../core/jsonrpc.js";
+import { isRecord, isResponseMessage } from "../core/jsonrpc.js";
 import { AGENT_METHODS } from "../v1/unstable/schema/index.js";
 import {
   EVENT_STREAM_MIME_TYPE,
@@ -38,6 +38,15 @@ interface PendingSessionRequest {
   readonly sessionId: string;
   readonly id: string | number | null;
 }
+
+/** Lane for messages that are not scoped to a session. */
+const CONNECTION_LANE = Symbol("connection");
+
+/** Messages in the same lane are POSTed one at a time, in write order. */
+type WriteLaneKey = string | typeof CONNECTION_LANE;
+
+/** Notification that cancels an in-flight JSON-RPC request. */
+const CANCEL_REQUEST_METHOD = "$/cancel_request";
 
 /** Requests that ask the agent to reattach a session after it was lost. */
 const SESSION_REATTACH_METHODS: ReadonlySet<string> = new Set([
@@ -87,6 +96,21 @@ export {
  * Cookies are included by default. Pass a caller-owned `AcpCookieStore` to
  * retain affinity cookies across fresh streams during reconnect.
  *
+ * Messages for one session are POSTed one at a time, in the order they were
+ * written, and so are the messages that belong to no session. Different
+ * sessions do not wait for each other, so a slow POST or a session stream
+ * that is still opening delays only its own session. There is no ordering
+ * between sessions, or between a session and session-less messages, except
+ * that `$/cancel_request` is never sent ahead of the request it cancels.
+ *
+ * Apart from `initialize`, a write to `writable` resolves once the message
+ * is queued, not once the agent has accepted it. A delivery failure is
+ * reported on `readable`, as described below, and later writes reject with
+ * it. Closing `writable` or cancelling `readable` sends the queued messages
+ * before closing the connection, and rejects if a failure discarded some of
+ * them. Aborting `writable` discards the queued messages and aborts the POSTs
+ * in flight.
+ *
  * ACP v1 reconnect creates a new transport connection; callers should save the
  * ACP `sessionId`, create a new stream with the same auth headers/cookie store,
  * call `initialize`, verify `agentCapabilities.loadSession`, then call
@@ -133,13 +157,18 @@ class HttpStreamTransport {
     PendingSessionRequest
   >();
   private readonly sessionErrors = new Map<string, HttpResponseError>();
+  /** Tail of each lane that still has messages queued or in flight. */
+  private readonly writeLanes = new Map<WriteLaneKey, Promise<void>>();
+  /** Lane of each outbound request that has not finished its POST yet. */
+  private readonly outboundRequestLanes = new Map<string, WriteLaneKey>();
 
   private readableController:
     ReadableStreamDefaultController<AnyMessage> | undefined;
   private readonly readableFailure = failureAfterQueued<AnyMessage>();
   private connectionId: string | undefined;
   private isClosed = false;
-  private writeChain: Promise<void> = Promise.resolve();
+  /** Set once a failure, rather than the caller, closed the transport. */
+  private failure: { readonly error: unknown } | undefined;
 
   constructor(
     private readonly serverUrl: string,
@@ -160,16 +189,11 @@ class HttpStreamTransport {
         pull: (controller) => {
           this.readableFailure.pull(controller);
         },
-        cancel: () => this.close(),
+        cancel: () => this.closeAfterDraining(),
       }),
       writable: new WritableStream<AnyMessage>({
-        write: (message) => {
-          this.writeChain = this.writeChain.then(() =>
-            this.writeMessage(message),
-          );
-          return this.writeChain;
-        },
-        close: () => this.close(),
+        write: (message) => this.writeMessage(message),
+        close: () => this.closeAfterDraining(),
         abort: () => this.close(),
       }),
     };
@@ -177,7 +201,7 @@ class HttpStreamTransport {
 
   private async writeMessage(message: AnyMessage): Promise<void> {
     if (this.isClosed) {
-      throw new Error("ACP HTTP stream is closed");
+      throw this.failure?.error ?? new Error("ACP HTTP stream is closed");
     }
 
     if (!this.connectionId) {
@@ -185,7 +209,75 @@ class HttpStreamTransport {
       return;
     }
 
-    await this.postConnectedMessage(message);
+    this.queueConnectedMessage(message);
+  }
+
+  /**
+   * Queues a message on its lane and returns without waiting for the POST, so
+   * that neither the writable stream nor the JSON-RPC write queue holds back
+   * messages for other lanes.
+   */
+  private queueConnectedMessage(message: AnyMessage): void {
+    const sessionId = this.sessionIdForOutboundMessage(message);
+    const lane = sessionId ?? this.laneForSessionlessMessage(message);
+    const requestKey =
+      "method" in message && "id" in message
+        ? messageIdKey(message.id)
+        : undefined;
+
+    if (requestKey) {
+      this.outboundRequestLanes.set(requestKey, lane);
+    }
+
+    const previous = this.writeLanes.get(lane) ?? Promise.resolve();
+    const next = previous.then(async () => {
+      try {
+        // Nothing is sent once the transport has closed or failed.
+        if (!this.isClosed) {
+          await this.postConnectedMessage(message, sessionId);
+        }
+      } catch (error) {
+        // The write already resolved, so the readable side reports the error.
+        this.errorReadable(error);
+      } finally {
+        if (requestKey) {
+          this.outboundRequestLanes.delete(requestKey);
+        }
+        if (this.writeLanes.get(lane) === next) {
+          this.writeLanes.delete(lane);
+        }
+      }
+    });
+
+    this.writeLanes.set(lane, next);
+  }
+
+  /**
+   * A cancellation follows the request it cancels while that request is still
+   * queued or being POSTed, so it cannot reach the agent first.
+   */
+  private laneForSessionlessMessage(message: AnyMessage): WriteLaneKey {
+    if (
+      !("method" in message) ||
+      "id" in message ||
+      message.method !== CANCEL_REQUEST_METHOD ||
+      !isRecord(message.params)
+    ) {
+      return CONNECTION_LANE;
+    }
+
+    const requestId: unknown = message.params["requestId"];
+    const requestKey =
+      typeof requestId === "string" ||
+      typeof requestId === "number" ||
+      requestId === null
+        ? messageIdKey(requestId)
+        : undefined;
+
+    return (
+      (requestKey && this.outboundRequestLanes.get(requestKey)) ??
+      CONNECTION_LANE
+    );
   }
 
   private async postInitialize(message: AnyMessage): Promise<void> {
@@ -260,13 +352,15 @@ class HttpStreamTransport {
     }
   }
 
-  private async postConnectedMessage(message: AnyMessage): Promise<void> {
+  private async postConnectedMessage(
+    message: AnyMessage,
+    sessionId: string | undefined,
+  ): Promise<void> {
     const connectionId = this.connectionId;
     if (!connectionId) {
       throw new Error("ACP HTTP stream is not initialized");
     }
 
-    const sessionId = this.sessionIdForOutboundMessage(message);
     if (sessionId) {
       if ("method" in message && SESSION_REATTACH_METHODS.has(message.method)) {
         this.sessionErrors.delete(sessionId);
@@ -676,6 +770,22 @@ class HttpStreamTransport {
     return requestHeaders;
   }
 
+  /** Sends the messages that are still queued, then closes. */
+  private async closeAfterDraining(): Promise<void> {
+    const hadFailed = this.failure !== undefined;
+
+    while (this.writeLanes.size > 0 && !this.isClosed) {
+      await Promise.all(this.writeLanes.values());
+    }
+
+    // A failure while draining discarded the messages that were still queued.
+    if (!hadFailed && this.failure) {
+      throw this.failure.error;
+    }
+
+    await this.close();
+  }
+
   private async close(): Promise<void> {
     if (this.isClosed) {
       return;
@@ -739,6 +849,7 @@ class HttpStreamTransport {
     }
 
     this.isClosed = true;
+    this.failure = { error };
     this.abortController.abort();
     void this.deleteConnection(connectionId)
       .catch(() => undefined)
