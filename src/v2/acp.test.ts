@@ -2623,8 +2623,8 @@ describe("repeated initialize", () => {
   });
 });
 
-describe("unstable session archive, status, title and auth status", () => {
-  it("round-trips the new unstable methods and the auth status notification", async () => {
+describe("unstable session archive, status and title, and auth status", () => {
+  it("round-trips the unstable session methods and the auth status notification", async () => {
     let agentClient: AgentContext | undefined;
     const received: Array<{ method: string; params: unknown }> = [];
     const statusUpdates: unknown[] = [];
@@ -2983,8 +2983,13 @@ describe("unstable session archive, status, title and auth status", () => {
         configOptions: [{ malformed: true }],
       }),
     ).not.toHaveProperty("configOptions");
-    expect(stableSdk.methods.agent.auth).not.toHaveProperty("status");
-    expect(stableSdk.methods.client).not.toHaveProperty("auth");
+    expect(stableSdk.methods.agent).not.toHaveProperty("quota");
+    expect(stableSdk.methods.client).not.toHaveProperty("quota");
+    // Auth status is stable.
+    expect(stableSdk.methods.agent.auth.status).toBe("auth/status");
+    expect(stableSdk.methods.client.auth.statusUpdate).toBe(
+      "auth/status_update",
+    );
     expect(stableSdk).not.toHaveProperty("PROXY_METHODS");
     expect(sdk.PROXY_METHODS).toEqual({
       proxy_initialize: "proxy/initialize",
@@ -5129,6 +5134,192 @@ describe("schema v2.0.0-beta.4: unstable mcp/message attribution", () => {
         JSON.stringify(attribution),
       ).toBe(false);
     }
+  });
+});
+
+describe("schema v2.0.0-beta.5: stable auth status and speed, unstable quota", () => {
+  it("serves auth/status and auth/status_update through the stable entrypoint", async () => {
+    const [clientStream, agentStream] = memoryStreamPair();
+    const statusUpdates: Array<stableSdk.AuthStatusUpdateNotification> = [];
+    // A state this SDK does not know, a malformed optional field, and an
+    // account without its required label.
+    const status = {
+      state: "future_state",
+      accounts: [{ label: "Work", active: true, email: false }, { name: "x" }],
+    };
+
+    const { client: agentClient } = stableSdk
+      .agent()
+      .onRequest(stableSdk.methods.agent.initialize, () => ({
+        protocolVersion: stableSdk.PROTOCOL_VERSION,
+        info: agentInfo,
+        capabilities: { auth: { status: {} } },
+      }))
+      .onRequest(stableSdk.methods.agent.auth.status, () => status as never)
+      .connect(agentStream);
+    await stableSdk
+      .client()
+      .onNotification(
+        stableSdk.methods.client.auth.statusUpdate,
+        ({ params }) => {
+          statusUpdates.push(params);
+        },
+      )
+      .connectWith(clientStream, async (agentContext) => {
+        const initialized = await agentContext.request(
+          stableSdk.methods.agent.initialize,
+          { protocolVersion: stableSdk.PROTOCOL_VERSION, info: clientInfo },
+        );
+        expect(initialized.capabilities).toMatchObject({
+          auth: { status: {} },
+        });
+        // Clients treat a state they do not recognize as `unknown`.
+        await expect(
+          agentContext.request(stableSdk.methods.agent.auth.status, {}),
+        ).resolves.toEqual({
+          state: "future_state",
+          accounts: [{ label: "Work", active: true }],
+        });
+        await agentClient.notify(
+          stableSdk.methods.client.auth.statusUpdate,
+          status as never,
+        );
+        await until(() => statusUpdates.length === 1);
+      });
+    expect(statusUpdates).toEqual([
+      { state: "future_state", accounts: [{ label: "Work", active: true }] },
+    ]);
+  });
+
+  it("parses the speed category from the stable entrypoint", () => {
+    const category: stableSdk.SessionConfigOptionCategory = "speed";
+    expect(
+      stableZod.zSessionConfigOption.parse({
+        type: "boolean",
+        configId: "fast",
+        name: "Fast mode",
+        category,
+        currentValue: true,
+      }),
+    ).toMatchObject({ category: "speed", currentValue: true });
+  });
+
+  it("round-trips quota/status and quota/status_update", async () => {
+    let agentClient: AgentContext | undefined;
+    const quotaUpdates: Array<sdk.QuotaStatusUpdateNotification> = [];
+    const meter = {
+      meterId: "five_hour",
+      label: "5-hour limit",
+      usedPercent: 92,
+      window: "PT5H",
+      resetsAt: "2026-10-06T18:00:00Z",
+      status: "warning",
+    };
+    // A pool state and a meter status this SDK does not know, a malformed
+    // optional field, a meter without its ID, and a pool without its ID.
+    const snapshot = {
+      pools: [
+        {
+          poolId: "plan",
+          label: "Plan usage",
+          state: "future_state",
+          meters: [
+            { ...meter, status: "future_status", used: "lots" },
+            { label: "no ID" },
+          ],
+        },
+        { label: "no ID", meters: [] },
+      ],
+    };
+    const parsed = {
+      pools: [
+        {
+          poolId: "plan",
+          label: "Plan usage",
+          state: "future_state",
+          meters: [{ ...meter, status: "future_status" }],
+        },
+      ],
+    };
+
+    const agentApp = agent()
+      .onRequest(methods.agent.initialize, ({ client: peer }) => {
+        agentClient = peer;
+        return {
+          protocolVersion: PROTOCOL_VERSION,
+          info: agentInfo,
+          capabilities: { quota: {} },
+        };
+      })
+      .onRequest(methods.agent.quota.status, () => snapshot as never);
+    const [clientStream, agentStream] = memoryStreamPair();
+    agentApp.connect(agentStream);
+    await client()
+      .onNotification(methods.client.quota.statusUpdate, ({ params }) => {
+        quotaUpdates.push(params);
+      })
+      .connectWith(clientStream, async (agentContext) => {
+        const initialized = await agentContext.request(
+          methods.agent.initialize,
+          { protocolVersion: PROTOCOL_VERSION, info: clientInfo },
+        );
+        expect(initialized.capabilities).toMatchObject({ quota: {} });
+        await expect(
+          agentContext.request(methods.agent.quota.status, {}),
+        ).resolves.toEqual(parsed);
+        await agentClient!.notify(
+          methods.client.quota.statusUpdate,
+          snapshot as never,
+        );
+        await until(() => quotaUpdates.length === 1);
+      });
+    expect(quotaUpdates).toEqual([parsed]);
+    expect(methods.agent.quota.status).toBe("quota/status");
+    expect(methods.client.quota.statusUpdate).toBe("quota/status_update");
+  });
+
+  it("delivers -32003 (Quota exceeded) with its data", async () => {
+    const data = {
+      poolId: "plan",
+      meterId: "five_hour",
+      resetsAt: "2026-10-06T18:00:00Z",
+    } satisfies sdk.QuotaExceededErrorData;
+    const agentApp = agent()
+      .onRequest(methods.agent.initialize, () => ({
+        protocolVersion: PROTOCOL_VERSION,
+        info: agentInfo,
+      }))
+      .onRequest(methods.agent.session.new, () => {
+        throw new RequestError(-32003, "5-hour limit reached", data);
+      });
+    await client().connectWith(agentApp, async (agentContext) => {
+      await agentContext.request(methods.agent.initialize, {
+        protocolVersion: PROTOCOL_VERSION,
+        info: clientInfo,
+      });
+      await expect(
+        agentContext.request(methods.agent.session.new, { cwd: "/work" }),
+      ).rejects.toMatchObject({
+        code: -32003,
+        message: "5-hour limit reached",
+        data,
+      });
+    });
+    // Every field is optional, and a malformed one is not reported.
+    expect(
+      unstableZod.zQuotaExceededErrorData.parse({
+        poolId: "plan",
+        resetsAt: "in five hours",
+      }),
+    ).toEqual({ poolId: "plan" });
+  });
+
+  it("keeps quota out of the stable entrypoint", () => {
+    expect(stableZod).not.toHaveProperty("zQuotaStatusResponse");
+    expect(stableZod).not.toHaveProperty("zQuotaExceededErrorData");
+    expect(
+      stableZod.zAgentCapabilities.parse({ quota: {} }),
+    ).not.toHaveProperty("quota");
   });
 });
 

@@ -1123,6 +1123,21 @@ export const zSessionCapabilities = z.object({
 });
 
 /**
+ * Authentication status capabilities supported by the Agent.
+ *
+ * Supplying `{}` means the Agent supports the `auth/status` method and can send
+ * `auth/status_update` notifications.
+ *
+ * See protocol docs: [Authentication status](https://agentclientprotocol.com/protocol/v1/authentication#authentication-status)
+ */
+export const zAuthStatusCapabilities = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Logout capabilities supported by the agent.
  *
  * Supplying `{}` means the agent supports the logout method.
@@ -1138,6 +1153,7 @@ export const zLogoutCapabilities = z.object({
  * Authentication-related capabilities supported by the agent.
  */
 export const zAgentAuthCapabilities = z.object({
+  status: defaultOnError(zAuthStatusCapabilities.nullish(), () => undefined),
   logout: defaultOnError(zLogoutCapabilities.nullish(), () => undefined),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
@@ -1324,6 +1340,61 @@ export const zLogoutResponse = z.object({
 });
 
 /**
+ * The Agent's authentication state.
+ *
+ * It says whether the user needs to sign in before the Agent can start a session.
+ *
+ * See protocol docs: [States](https://agentclientprotocol.com/protocol/v1/authentication#states)
+ */
+export const zAuthState = z.union([
+  z.literal("authenticated"),
+  z.literal("unauthenticated"),
+  z.literal("not_required"),
+  z.literal("unknown"),
+  z.string(),
+]);
+
+/**
+ * An account or credential the Agent has configured, such as a signed-in user
+ * account or an API key.
+ *
+ * All fields are for display only. Agents MUST NOT put secrets in any field.
+ * Clients MUST NOT use the fields as stable account identifiers.
+ * Clients SHOULD NOT log `name`, `email`, or `organization`, or send them
+ * elsewhere, such as to telemetry.
+ *
+ * See protocol docs: [Accounts](https://agentclientprotocol.com/protocol/v1/authentication#accounts)
+ */
+export const zAuthAccount = z.object({
+  label: z.string(),
+  description: defaultOnError(z.string().nullish(), () => undefined),
+  active: defaultOnError(z.boolean().nullish(), () => undefined),
+  name: defaultOnError(z.string().nullish(), () => undefined),
+  email: defaultOnError(z.string().nullish(), () => undefined),
+  organization: defaultOnError(z.string().nullish(), () => undefined),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * Response to the `auth/status` method.
+ *
+ * Reports whether the user needs to sign in and which accounts the Agent uses.
+ *
+ * See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/authentication#querying-the-status)
+ */
+export const zAuthStatusResponse = z.object({
+  state: zAuthState,
+  accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Unique identifier for a Session Mode.
  */
 export const zSessionModeId = z.string();
@@ -1375,6 +1446,7 @@ export const zSessionConfigOptionCategory = z.union([
   z.literal("mode"),
   z.literal("model"),
   z.literal("model_config"),
+  z.literal("speed"),
   z.literal("thought_level"),
   z.string(),
 ]);
@@ -1679,6 +1751,7 @@ export const zAgentResponse = z.union([
       zInitializeResponse,
       zAuthenticateResponse,
       zLogoutResponse,
+      zAuthStatusResponse,
       zNewSessionResponse,
       zLoadSessionResponse,
       zListSessionsResponse,
@@ -2460,6 +2533,28 @@ export const zCompleteElicitationNotification = z.object({
 });
 
 /**
+ * Notification the Agent sends when its authentication status changes.
+ *
+ * Carries the same fields as the `auth/status` response. Each notification is a
+ * complete snapshot that replaces the status the Client holds. It applies to the
+ * whole connection, not to one session.
+ *
+ * Agents that advertise the `auth.status` capability MAY send it at any time after
+ * `initialize`, and SHOULD only send it when the reported status differs from the
+ * last one sent on the connection.
+ *
+ * See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/authentication#status-updates)
+ */
+export const zAuthStatusUpdateNotification = z.object({
+  state: zAuthState,
+  accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Allows either side to send an arbitrary notification that is not part of the ACP spec.
  * Extension notifications provide a way to send one-way messages for custom functionality
  * while maintaining protocol compatibility.
@@ -2477,6 +2572,7 @@ export const zAgentNotification = z.object({
     .union([
       zSessionNotification,
       zCompleteElicitationNotification,
+      zAuthStatusUpdateNotification,
       zExtNotification,
     ])
     .nullish(),
@@ -2485,7 +2581,7 @@ export const zAgentNotification = z.object({
 /**
  * File system capabilities that a client may support.
  *
- * See protocol docs: [FileSystem](https://agentclientprotocol.com/protocol/v1/initialization#filesystem)
+ * See protocol docs: [FileSystem](https://agentclientprotocol.com/protocol/v1/initialization#file-system)
  */
 export const zFileSystemCapabilities = z.object({
   readTextFile: defaultOnError(
@@ -2722,6 +2818,26 @@ export const zAuthenticateRequest = z.object({
  * Terminates the current authenticated session.
  */
 export const zLogoutRequest = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * Request parameters for the `auth/status` method.
+ *
+ * Asks the Agent for its current authentication status. The request has no
+ * parameters of its own.
+ *
+ * Clients MUST NOT call this method unless the Agent advertises the `auth.status`
+ * capability. Agents MUST NOT change any state when they handle it, and MUST NOT
+ * reject it with `-32000` (Authentication required), because Clients call it to
+ * learn whether authentication is required.
+ *
+ * See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/authentication#querying-the-status)
+ */
+export const zAuthStatusRequest = z.object({
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3006,6 +3122,7 @@ export const zClientRequest = z.object({
       zInitializeRequest,
       zAuthenticateRequest,
       zLogoutRequest,
+      zAuthStatusRequest,
       zNewSessionRequest,
       zLoadSessionRequest,
       zListSessionsRequest,

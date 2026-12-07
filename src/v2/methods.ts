@@ -17,6 +17,9 @@ export const methods = {
       logout: schema.AGENT_METHODS.auth_logout,
       status: schema.AGENT_METHODS.auth_status,
     },
+    quota: {
+      status: schema.AGENT_METHODS.quota_status,
+    },
     providers: {
       list: schema.AGENT_METHODS.providers_list,
       set: schema.AGENT_METHODS.providers_set,
@@ -62,6 +65,9 @@ export const methods = {
     },
     auth: {
       statusUpdate: schema.CLIENT_METHODS.auth_status_update,
+    },
+    quota: {
+      statusUpdate: schema.CLIENT_METHODS.quota_status_update,
     },
   },
   protocol: {

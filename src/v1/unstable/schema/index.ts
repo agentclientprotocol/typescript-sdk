@@ -171,6 +171,16 @@ export type {
   ProxySuccessorNotification,
   ProxySuccessorRequest,
   ProxySuccessorResponse,
+  QuotaCapabilities,
+  QuotaMeter,
+  QuotaMeterId,
+  QuotaMeterStatus,
+  QuotaPool,
+  QuotaPoolId,
+  QuotaPoolState,
+  QuotaStatusRequest,
+  QuotaStatusResponse,
+  QuotaStatusUpdateNotification,
   ReadTextFileRequest,
   ReadTextFileResponse,
   ReleaseTerminalRequest,
@@ -300,6 +310,7 @@ export const AGENT_METHODS = {
   session_close: "session/close",
   logout: "logout",
   auth_status: "auth/status",
+  quota_status: "quota/status",
 } as const;
 
 export const CLIENT_METHODS = {
@@ -316,6 +327,7 @@ export const CLIENT_METHODS = {
   elicitation_create: "elicitation/create",
   elicitation_complete: "elicitation/complete",
   auth_status_update: "auth/status_update",
+  quota_status_update: "quota/status_update",
 } as const;
 
 export const PROTOCOL_METHODS = {

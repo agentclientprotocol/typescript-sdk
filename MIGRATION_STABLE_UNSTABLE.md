@@ -116,7 +116,7 @@ of APIs that require `/unstable` include:
   `session/resume` it is stable.
 - Turn `usage` on v1 prompt responses and usage on v2 idle state updates.
 - `session/options`, and `configOptions` on `session/new`, `session/load`
-  (v1), and `session/resume`.
+  (v1), `session/resume`, and `session/fork`.
 - Prompt suggestions: the `prompt_suggestions_update` session update and the
   `session.promptSuggestions` client capability.
 - V2 skills: `skill` command entries, `skill` content blocks, and the
@@ -124,9 +124,13 @@ of APIs that require `/unstable` include:
 - Session cursors: the `cursor_update` session update, `cursorId` on
   `session/fork`, and `CursorAnchor` with its guards. V1 also has the
   `session.cursors` client capability. V2 needs no capability.
+- Quota: `quota/status`, the `quota/status_update` notification, the agent
+  `quota` capability, and the `-32003` (Quota exceeded) error code with its
+  data.
 
-Subagent sessions and plan operations are stable in both protocol versions and
-need no `/unstable` import:
+Subagent sessions, plan operations, authentication status, and the `speed`
+config option category are stable in both protocol versions and need no
+`/unstable` import:
 
 - Subagents: the `subagent_update`, `session_message`, and
   `session_message_chunk` session updates, and `session` tool call content. V1
@@ -137,6 +141,9 @@ need no `/unstable` import:
   `plan_removed`. V1 also has the `plan` client capability, and agents send
   these updates only to a client that advertises it. V2 needs no capability.
   V1's `plan` update is unchanged.
+- Authentication status: `auth/status`, the `auth/status_update` notification,
+  and the agent `auth.status` capability.
+- The `speed` category on session config options.
 
 For each protocol version, the stable entrypoint's generated types and validators
 come from upstream's `schema.json` and `meta.json`. Its unstable entrypoint uses

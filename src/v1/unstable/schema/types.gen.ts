@@ -1577,6 +1577,7 @@ export type AgentResponse =
         | DisableProviderResponse
         | LogoutResponse
         | AuthStatusResponse
+        | QuotaStatusResponse
         | NewSessionResponse
         | LoadSessionResponse
         | ListSessionsResponse
@@ -1696,6 +1697,20 @@ export type AgentCapabilities = {
    * @experimental
    */
   providers?: ProvidersCapabilities | null;
+  /**
+   * **UNSTABLE**
+   *
+   * This capability is not part of the spec yet, and may be removed or changed at any point.
+   *
+   * Quota capabilities supported by the Agent.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent does not advertise support.
+   * Supplying `{}` means the Agent supports the `quota/status` method and can send
+   * `quota/status_update` notifications.
+   *
+   * @experimental
+   */
+  quota?: QuotaCapabilities | null;
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -2217,16 +2232,11 @@ export type SessionCloseCapabilities = {
  */
 export type AgentAuthCapabilities = {
   /**
-   * **UNSTABLE**
+   * Whether the Agent supports the `auth/status` method.
    *
-   * This capability is not part of the spec yet, and may be removed or changed at any point.
-   *
-   * Whether the agent supports the `auth/status` method.
-   *
-   * Optional. Omitted or `null` both mean the agent does not advertise support.
-   * Supplying `{}` means the agent supports the `auth/status` method.
-   *
-   * @experimental
+   * Optional. Omitted and `null` are equivalent and mean the Agent does not advertise support.
+   * Supplying `{}` means the Agent supports the `auth/status` method and can send
+   * `auth/status_update` notifications.
    */
   status?: AuthStatusCapabilities | null;
   /**
@@ -2249,15 +2259,12 @@ export type AgentAuthCapabilities = {
 };
 
 /**
- * **UNSTABLE**
+ * Authentication status capabilities supported by the Agent.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * Supplying `{}` means the Agent supports the `auth/status` method and can send
+ * `auth/status_update` notifications.
  *
- * Auth status capabilities supported by the agent.
- *
- * Supplying `{}` means the agent supports the `auth/status` method.
- *
- * @experimental
+ * See protocol docs: [Authentication status](https://agentclientprotocol.com/protocol/v1/draft/authentication#authentication-status)
  */
 export type AuthStatusCapabilities = {
   /**
@@ -2302,6 +2309,31 @@ export type LogoutCapabilities = {
  * @experimental
  */
 export type ProvidersCapabilities = {
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Quota capabilities supported by the Agent.
+ *
+ * Supplying `{}` means the Agent supports the `quota/status` method and can send
+ * `quota/status_update` notifications.
+ *
+ * @experimental
+ */
+export type QuotaCapabilities = {
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -2642,28 +2674,26 @@ export type LogoutResponse = {
 };
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Response to the `auth/status` method.
  *
- * @experimental
+ * Reports whether the user needs to sign in and which accounts the Agent uses.
+ *
+ * See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/draft/authentication#querying-the-status)
  */
 export type AuthStatusResponse = {
   /**
-   * Whether the agent can start sessions without the user signing in first.
+   * Whether the Agent can start a session without the user signing in first.
    *
-   * Clients use this field to decide whether sign-in is needed. Clients MUST treat
-   * values they do not recognize as `unknown`.
+   * Clients use this field to decide whether to offer sign-in. Clients MUST treat
+   * a value they do not recognize as `unknown`.
    */
   state: AuthState;
   /**
-   * The accounts the agent has configured, for display.
+   * The accounts and credentials the Agent has configured, for display only.
    *
    * Optional. Omitted and empty are equivalent and mean no accounts are reported.
-   * Agents that hold credentials for several providers or accounts SHOULD list each
-   * of them and mark the ones in effect with `active`.
+   * Agents that hold several accounts or credentials SHOULD list each of them and
+   * mark the ones in use with `active`.
    */
   accounts?: Array<AuthAccount>;
   /**
@@ -2679,50 +2709,45 @@ export type AuthStatusResponse = {
 };
 
 /**
- * **UNSTABLE**
+ * The Agent's authentication state.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * It says whether the user needs to sign in before the Agent can start a session.
  *
- * The agent's overall authentication state.
- *
- * @experimental
+ * See protocol docs: [States](https://agentclientprotocol.com/protocol/v1/draft/authentication#states)
  */
 export type AuthState =
   "authenticated" | "unauthenticated" | "not_required" | "unknown" | string;
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
- * An account or credential the agent has configured, such as a signed-in user
+ * An account or credential the Agent has configured, such as a signed-in user
  * account or an API key.
  *
- * All fields are display information only. Clients MUST NOT use them as stable
- * account identifiers, and SHOULD NOT log them or send them elsewhere, such as to
- * telemetry.
+ * All fields are for display only. Agents MUST NOT put secrets in any field.
+ * Clients MUST NOT use the fields as stable account identifiers.
+ * Clients SHOULD NOT log `name`, `email`, or `organization`, or send them
+ * elsewhere, such as to telemetry.
  *
- * @experimental
+ * See protocol docs: [Accounts](https://agentclientprotocol.com/protocol/v1/draft/authentication#accounts)
  */
 export type AuthAccount = {
   /**
-   * Human-readable name for the account, suitable for display on its own,
-   * for example `Claude Max`, `OpenAI API key`, or `Vertex AI`.
+   * Human-readable name for the account, for example `Claude Max`,
+   * `OpenAI API key`, or `Vertex AI`. Clients can show it on its own.
    */
   label: string;
   /**
-   * Short text shown with the label, such as the credential source, for example
-   * `API key helper`. MUST NOT contain credentials.
+   * Short description shown with the label, such as the credential source
+   * `API key helper`. Agents MUST NOT put credentials in this field.
    *
    * Optional. Omitted and `null` are equivalent and mean no description is reported.
    */
   description?: string | null;
   /**
-   * Whether the agent currently uses this account by default.
+   * Whether the Agent currently uses this account by default.
    *
-   * Several accounts MAY be active, for example one per provider.
+   * Several accounts can be active, for example one per provider.
    *
-   * Optional. Omitted and `null` are equivalent and mean the agent does not indicate whether this account is in effect.
+   * Optional. Omitted and `null` are equivalent and mean the Agent does not say whether it uses this account.
    */
   active?: boolean | null;
   /**
@@ -2754,6 +2779,233 @@ export type AuthAccount = {
     [key: string]: unknown;
   } | null;
 };
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Response to the `quota/status` method.
+ *
+ * A snapshot of the quota of the accounts the Agent uses. It replaces the snapshot the
+ * Client holds.
+ *
+ * @experimental
+ */
+export type QuotaStatusResponse = {
+  /**
+   * Every quota pool the Agent knows about, in display order.
+   *
+   * Required. An empty list means the Agent has no quota data for the accounts it uses.
+   */
+  pools: Array<QuotaPool>;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * An allowance that usage counts against, such as a plan allowance, a per-model
+ * allowance, a credit balance, or a budget for extra usage.
+ *
+ * @experimental
+ */
+export type QuotaPool = {
+  /**
+   * Identifies the pool. Unique within the snapshot.
+   *
+   * The Agent chooses the value and SHOULD keep it the same across snapshots and
+   * connections. Clients do not interpret it.
+   */
+  poolId: QuotaPoolId;
+  /**
+   * Human-readable name for the pool, suitable for display on its own as plain text,
+   * for example `Plan usage`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no label is reported.
+   */
+  label?: string | null;
+  /**
+   * Short plain-text description shown with the label, for example the reason the pool
+   * is unavailable.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no description is reported.
+   */
+  description?: string | null;
+  /**
+   * Whether the pool can be used now.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent does not know.
+   * Clients MUST treat values they do not recognize as `unavailable`.
+   */
+  state?: QuotaPoolState | null;
+  /**
+   * The measurements of this pool, in display order.
+   *
+   * Required. The list can be empty, for example for a pool that is not enabled.
+   */
+  meters: Array<QuotaMeter>;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Typed identifier of a quota pool.
+ *
+ * @experimental
+ */
+export type QuotaPoolId = string;
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Whether a quota pool can be used.
+ *
+ * @experimental
+ */
+export type QuotaPoolState = "available" | "exhausted" | "unavailable" | string;
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * One measurement of a quota pool, such as a 5-hour window, a weekly window, a balance,
+ * or a spend cap.
+ *
+ * Every value is optional. Agents report what their provider reports, and MUST NOT make
+ * up a value that the provider did not report.
+ *
+ * @experimental
+ */
+export type QuotaMeter = {
+  /**
+   * Identifies the meter. Unique within its pool.
+   *
+   * The Agent chooses the value and keeps it stable, as it does for the pool
+   * identifier. Clients do not interpret it.
+   */
+  meterId: QuotaMeterId;
+  /**
+   * Human-readable name for the meter, suitable for display on its own as plain text,
+   * for example `5-hour limit`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no label is reported.
+   */
+  label?: string | null;
+  /**
+   * Percentage of the limit that is used, from 0 to 100. The value can be above 100
+   * when the provider reports usage over the limit.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no percentage is reported.
+   */
+  usedPercent?: number | null;
+  /**
+   * Amount used in the current window or period, in `unit`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no used amount is reported.
+   */
+  used?: number | null;
+  /**
+   * Size of the limit, in `unit`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no limit is reported.
+   * Neither means that the meter is unlimited.
+   */
+  limit?: number | null;
+  /**
+   * Amount left, in `unit`, for example a balance.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no remaining amount is reported.
+   */
+  remaining?: number | null;
+  /**
+   * Unit of `used`, `limit`, and `remaining`: an ISO 4217 currency code (three uppercase
+   * letters, such as `USD`), or another unit in lowercase, such as `requests`, `tokens`,
+   * or `credits`. A currency amount is in the currency's main unit, for example `12.5`
+   * with `USD`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the provider did not report a
+   * unit. Agents MUST NOT guess a unit that the provider did not report.
+   */
+  unit?: string | null;
+  /**
+   * Length of the window or period as an ISO 8601 duration, such as `PT5H`, `P7D`, or
+   * `P1M`. Agents SHOULD send it whenever the provider reports the length.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no length is reported.
+   */
+  window?: string | null;
+  /**
+   * RFC 3339 timestamp of when the window or period resets.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no reset time is reported.
+   */
+  resetsAt?: string | null;
+  /**
+   * How close the meter is to its limit, as judged by the Agent or its provider.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no status is reported.
+   */
+  status?: QuotaMeterStatus | null;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Typed identifier of a quota meter. It is unique within its pool.
+ *
+ * @experimental
+ */
+export type QuotaMeterId = string;
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * How close a quota meter is to its limit.
+ *
+ * @experimental
+ */
+export type QuotaMeterStatus = "ok" | "warning" | "exceeded" | string;
 
 /**
  * Response from creating a new session.
@@ -3529,6 +3781,7 @@ export type ErrorCode =
   | -32800
   | -32000
   | -32002
+  | -32003
   | number;
 
 /**
@@ -3546,6 +3799,7 @@ export type AgentNotification = {
     | SessionNotification
     | CompleteElicitationNotification
     | AuthStatusUpdateNotification
+    | QuotaStatusUpdateNotification
     | ExtNotification
     | null;
 };
@@ -4971,34 +5225,67 @@ export type CompleteElicitationNotification = {
 };
 
 /**
+ * Notification the Agent sends when its authentication status changes.
+ *
+ * Carries the same fields as the `auth/status` response. Each notification is a
+ * complete snapshot that replaces the status the Client holds. It applies to the
+ * whole connection, not to one session.
+ *
+ * Agents that advertise the `auth.status` capability MAY send it at any time after
+ * `initialize`, and SHOULD only send it when the reported status differs from the
+ * last one sent on the connection.
+ *
+ * See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/draft/authentication#status-updates)
+ */
+export type AuthStatusUpdateNotification = {
+  /**
+   * Whether the Agent can start a session without the user signing in first.
+   *
+   * Clients use this field to decide whether to offer sign-in. Clients MUST treat
+   * a value they do not recognize as `unknown`.
+   */
+  state: AuthState;
+  /**
+   * The accounts and credentials the Agent has configured, for display only.
+   *
+   * Optional. Omitted and empty are equivalent and mean no accounts are reported.
+   * Agents that hold several accounts or credentials SHOULD list each of them and
+   * mark the ones in use with `active`.
+   */
+  accounts?: Array<AuthAccount>;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
  * **UNSTABLE**
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Notification sent by the agent when its authentication status changes.
+ * Notification sent by the Agent when the quota data it holds changes.
  *
- * Carries the same fields as the `auth/status` response. Agents that advertise the
- * `auth.status` capability MAY send it at any time after `initialize`, and SHOULD only
- * send it when the reported status differs from the last one sent on the connection.
+ * Carries the same fields as the `quota/status` response. Each notification is a full
+ * snapshot that replaces the one the Client holds. Agents that advertise the `quota`
+ * capability MAY send it at any time after `initialize`, and SHOULD NOT send a snapshot
+ * that is the same as the last one sent on the connection.
  *
  * @experimental
  */
-export type AuthStatusUpdateNotification = {
+export type QuotaStatusUpdateNotification = {
   /**
-   * Whether the agent can start sessions without the user signing in first.
+   * Every quota pool the Agent knows about, in display order.
    *
-   * Clients use this field to decide whether sign-in is needed. Clients MUST treat
-   * values they do not recognize as `unknown`.
+   * Required. An empty list means the Agent has no quota data for the accounts it uses.
    */
-  state: AuthState;
-  /**
-   * The accounts the agent has configured, for display.
-   *
-   * Optional. Omitted and empty are equivalent and mean no accounts are reported.
-   * Agents that hold credentials for several providers or accounts SHOULD list each
-   * of them and mark the ones in effect with `active`.
-   */
-  accounts?: Array<AuthAccount>;
+  pools: Array<QuotaPool>;
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -5043,6 +5330,7 @@ export type ClientRequest = {
     | DisableProviderRequest
     | LogoutRequest
     | AuthStatusRequest
+    | QuotaStatusRequest
     | NewSessionRequest
     | LoadSessionRequest
     | ListSessionsRequest
@@ -5168,7 +5456,7 @@ export type ClientCapabilities = {
 /**
  * File system capabilities that a client may support.
  *
- * See protocol docs: [FileSystem](https://agentclientprotocol.com/protocol/v1/draft/initialization#filesystem)
+ * See protocol docs: [FileSystem](https://agentclientprotocol.com/protocol/v1/draft/initialization#file-system)
  */
 export type FileSystemCapabilities = {
   /**
@@ -5715,20 +6003,45 @@ export type LogoutRequest = {
 };
 
 /**
+ * Request parameters for the `auth/status` method.
+ *
+ * Asks the Agent for its current authentication status. The request has no
+ * parameters of its own.
+ *
+ * Clients MUST NOT call this method unless the Agent advertises the `auth.status`
+ * capability. Agents MUST NOT change any state when they handle it, and MUST NOT
+ * reject it with `-32000` (Authentication required), because Clients call it to
+ * learn whether authentication is required.
+ *
+ * See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/draft/authentication#querying-the-status)
+ */
+export type AuthStatusRequest = {
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
  * **UNSTABLE**
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Request parameters for the `auth/status` method.
+ * Request parameters for the `quota/status` method.
  *
- * Queries the agent's current authentication state without changing it.
- *
- * Agents MUST NOT reject it with `auth_required` (`-32000`), since Clients call it to learn
- * whether authentication is required.
+ * Asks the Agent for a snapshot of every quota pool it knows about for the accounts it
+ * uses. The request names no session, so Clients can send it at any time after
+ * `initialize`.
  *
  * @experimental
  */
-export type AuthStatusRequest = {
+export type QuotaStatusRequest = {
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -6226,7 +6539,7 @@ export type DeleteSessionRequest = {
  * Creates a new session based on the context of an existing one, allowing
  * operations like generating summaries without affecting the original session's history.
  *
- * Only available if the Agent supports the `session.fork` capability.
+ * Only available if the Agent supports the `sessionCapabilities.fork` capability.
  *
  * @experimental
  */

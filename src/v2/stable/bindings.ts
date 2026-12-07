@@ -2112,6 +2112,11 @@ const agentRequestSpecs = {
     validate.zLogoutAuthResponse,
     emptyObjectResponse,
   ),
+  authStatus: requestSpec<schema.AuthStatusRequest, schema.AuthStatusResponse>(
+    schema.AGENT_METHODS.auth_status,
+    validate.zAuthStatusRequest,
+    validate.zAuthStatusResponse,
+  ),
 };
 const agentNotificationSpecs = {
   cancelSession: notificationSpec<schema.CancelSessionNotification>(
@@ -2145,6 +2150,10 @@ const clientNotificationSpecs = {
   completeElicitation: notificationSpec<schema.CompleteElicitationNotification>(
     schema.CLIENT_METHODS.elicitation_complete,
     validate.zCompleteElicitationNotification,
+  ),
+  authStatusUpdate: notificationSpec<schema.AuthStatusUpdateNotification>(
+    schema.CLIENT_METHODS.auth_status_update,
+    validate.zAuthStatusUpdateNotification,
   ),
 };
 const agentRequestSpecsByMethod = specsByMethod(agentRequestSpecs);
@@ -2389,6 +2398,16 @@ export type AgentRequestHandlersByMethod = {
     schema.LogoutAuthRequest,
     schema.LogoutAuthResponse | void
   >;
+  /**
+   * Handles `auth/status`, which a Client can send at any time after
+   * `initialize`. Handling it must not change any Agent state, and it must not
+   * fail with `-32000` (Authentication required). If a check would take long,
+   * answer `state: "unknown"` and send `auth/status_update` when it completes.
+   */
+  [schema.AGENT_METHODS.auth_status]: AgentRequestHandler<
+    schema.AuthStatusRequest,
+    schema.AuthStatusResponse
+  >;
 };
 /**
  * ACP request methods that can be handled by an `AgentApp`.
@@ -2488,6 +2507,15 @@ export type ClientNotificationHandlersByMethod = {
     .session_update]: ClientNotificationHandler<schema.UpdateSessionNotification>;
   [schema.CLIENT_METHODS
     .elicitation_complete]: ClientNotificationHandler<schema.CompleteElicitationNotification>;
+  /**
+   * Handles `auth/status_update`. Each notification is a complete snapshot
+   * that replaces the status you hold for the whole connection. Treat a
+   * `state` you do not recognize as `unknown`. `accounts` is for display
+   * only: do not use it to decide whether to sign in, and do not log `name`,
+   * `email`, or `organization`.
+   */
+  [schema.CLIENT_METHODS
+    .auth_status_update]: ClientNotificationHandler<schema.AuthStatusUpdateNotification>;
 };
 /**
  * ACP notification methods that can be handled by a `ClientApp`.
