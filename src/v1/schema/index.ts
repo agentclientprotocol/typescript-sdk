@@ -8,6 +8,7 @@ export type {
   AgentResponse,
   Annotations,
   AudioContent,
+  AuthAccount,
   AuthCapabilities,
   AuthenticateRequest,
   AuthenticateResponse,
@@ -15,6 +16,11 @@ export type {
   AuthMethodAgent,
   AuthMethodId,
   AuthMethodTerminal,
+  AuthState,
+  AuthStatusCapabilities,
+  AuthStatusRequest,
+  AuthStatusResponse,
+  AuthStatusUpdateNotification,
   AvailableCommand,
   AvailableCommandInput,
   AvailableCommandsUpdate,
@@ -220,6 +226,7 @@ export const AGENT_METHODS = {
   session_resume: "session/resume",
   session_close: "session/close",
   logout: "logout",
+  auth_status: "auth/status",
 } as const;
 
 export const CLIENT_METHODS = {
@@ -234,6 +241,7 @@ export const CLIENT_METHODS = {
   terminal_kill: "terminal/kill",
   elicitation_create: "elicitation/create",
   elicitation_complete: "elicitation/complete",
+  auth_status_update: "auth/status_update",
 } as const;
 
 export const PROTOCOL_METHODS = {

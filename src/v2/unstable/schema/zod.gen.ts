@@ -1585,15 +1585,12 @@ export const zSessionCapabilities = z.object({
 });
 
 /**
- * **UNSTABLE**
+ * Authentication status capabilities supported by the Agent.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * Supplying `{}` means the Agent supports the `auth/status` method and can send
+ * `auth/status_update` notifications.
  *
- * Auth status capabilities supported by the Agent.
- *
- * Supplying `{}` means the Agent supports the `auth/status` method.
- *
- * @experimental
+ * See protocol docs: [Authentication status](https://agentclientprotocol.com/protocol/v2/draft/authentication#authentication-status)
  */
 export const zAuthStatusCapabilities = z.object({
   _meta: defaultOnError(
@@ -1636,6 +1633,25 @@ export const zProvidersCapabilities = z.object({
 });
 
 /**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Quota capabilities supported by the Agent.
+ *
+ * Supplying `{}` means the Agent supports the `quota/status` method and can send
+ * `quota/status_update` notifications.
+ *
+ * @experimental
+ */
+export const zQuotaCapabilities = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Capabilities supported by the Agent.
  *
  * Advertised during initialization to inform the Client about
@@ -1647,6 +1663,7 @@ export const zAgentCapabilities = z.object({
   session: defaultOnError(zSessionCapabilities.nullish(), () => undefined),
   auth: defaultOnError(zAgentAuthCapabilities.nullish(), () => undefined),
   providers: defaultOnError(zProvidersCapabilities.nullish(), () => undefined),
+  quota: defaultOnError(zQuotaCapabilities.nullish(), () => undefined),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -1904,13 +1921,11 @@ export const zLogoutAuthResponse = z.object({
 });
 
 /**
- * **UNSTABLE**
+ * The Agent's authentication state.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * It says whether the user needs to sign in before the Agent can start a session.
  *
- * The Agent's overall authentication state.
- *
- * @experimental
+ * See protocol docs: [States](https://agentclientprotocol.com/protocol/v2/draft/authentication#states)
  */
 export const zAuthState = z.union([
   z.literal("authenticated"),
@@ -1921,18 +1936,15 @@ export const zAuthState = z.union([
 ]);
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * An account or credential the Agent has configured, such as a signed-in user
  * account or an API key.
  *
- * All fields are display information only. Clients MUST NOT use them as stable
- * account identifiers, and SHOULD NOT log them or send them elsewhere, such as to
- * telemetry.
+ * All fields are for display only. Agents MUST NOT put secrets in any field.
+ * Clients MUST NOT use the fields as stable account identifiers.
+ * Clients SHOULD NOT log `name`, `email`, or `organization`, or send them
+ * elsewhere, such as to telemetry.
  *
- * @experimental
+ * See protocol docs: [Accounts](https://agentclientprotocol.com/protocol/v2/draft/authentication#accounts)
  */
 export const zAuthAccount = z.object({
   label: z.string(),
@@ -1948,17 +1960,144 @@ export const zAuthAccount = z.object({
 });
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Response to the `auth/status` method.
  *
- * @experimental
+ * Reports whether the user needs to sign in and which accounts the Agent uses.
+ *
+ * See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v2/draft/authentication#querying-the-status)
  */
 export const zAuthStatusResponse = z.object({
   state: zAuthState,
   accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Typed identifier of a quota pool.
+ *
+ * @experimental
+ */
+export const zQuotaPoolId = z.string();
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Whether a quota pool can be used.
+ *
+ * @experimental
+ */
+export const zQuotaPoolState = z.union([
+  z.literal("available"),
+  z.literal("exhausted"),
+  z.literal("unavailable"),
+  z.string(),
+]);
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Typed identifier of a quota meter. It is unique within its pool.
+ *
+ * @experimental
+ */
+export const zQuotaMeterId = z.string();
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * How close a quota meter is to its limit.
+ *
+ * @experimental
+ */
+export const zQuotaMeterStatus = z.union([
+  z.literal("ok"),
+  z.literal("warning"),
+  z.literal("exceeded"),
+  z.string(),
+]);
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * One measurement of a quota pool, such as a 5-hour window, a weekly window, a balance,
+ * or a spend cap.
+ *
+ * Every value is optional. Agents report what their provider reports, and MUST NOT make
+ * up a value that the provider did not report.
+ *
+ * @experimental
+ */
+export const zQuotaMeter = z.object({
+  meterId: zQuotaMeterId,
+  label: defaultOnError(z.string().nullish(), () => undefined),
+  usedPercent: defaultOnError(z.number().nullish(), () => undefined),
+  used: defaultOnError(z.number().nullish(), () => undefined),
+  limit: defaultOnError(z.number().nullish(), () => undefined),
+  remaining: defaultOnError(z.number().nullish(), () => undefined),
+  unit: defaultOnError(z.string().nullish(), () => undefined),
+  window: defaultOnError(z.string().nullish(), () => undefined),
+  resetsAt: defaultOnError(
+    z.iso.datetime({ offset: true }).nullish(),
+    () => undefined,
+  ),
+  status: defaultOnError(zQuotaMeterStatus.nullish(), () => undefined),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * An allowance that usage counts against, such as a plan allowance, a per-model
+ * allowance, a credit balance, or a budget for extra usage.
+ *
+ * @experimental
+ */
+export const zQuotaPool = z.object({
+  poolId: zQuotaPoolId,
+  label: defaultOnError(z.string().nullish(), () => undefined),
+  description: defaultOnError(z.string().nullish(), () => undefined),
+  state: defaultOnError(zQuotaPoolState.nullish(), () => undefined),
+  meters: requiredDefaultOnError(vecSkipError(zQuotaMeter), () => []),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Response to the `quota/status` method.
+ *
+ * A snapshot of the quota of the accounts the Agent uses. It replaces the snapshot the
+ * Client holds.
+ *
+ * @experimental
+ */
+export const zQuotaStatusResponse = z.object({
+  pools: requiredDefaultOnError(vecSkipError(zQuotaPool), () => []),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -2471,6 +2610,7 @@ export const zErrorCode = z.union([
   z.literal(-32000),
   z.literal(-32002),
   z.literal(-32022),
+  z.literal(-32003),
   z
     .int()
     .min(-2147483648, {
@@ -2510,11 +2650,38 @@ export const zSessionNotFoundErrorData = z.object({
 });
 
 /**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Data for the `-32003` (Quota exceeded) error.
+ *
+ * Every field is optional. `poolId` and `meterId` match the snapshot the Client holds from
+ * `quota/status` or `quota/status_update`. Agents that do not advertise the `quota`
+ * capability SHOULD omit them.
+ *
+ * @experimental
+ */
+export const zQuotaExceededErrorData = z.object({
+  poolId: defaultOnError(zQuotaPoolId.nullish(), () => undefined),
+  meterId: defaultOnError(zQuotaMeterId.nullish(), () => undefined),
+  resetsAt: defaultOnError(
+    z.iso.datetime({ offset: true }).nullish(),
+    () => undefined,
+  ),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Schema for the `data` field of an error: the shapes ACP defines, or any other value.
  */
 export const zErrorData = z.union([
   zUnsupportedProtocolVersionErrorData,
   zSessionNotFoundErrorData,
+  zQuotaExceededErrorData,
   z.unknown(),
 ]);
 
@@ -2951,6 +3118,7 @@ export const zAgentResponse = z.union([
       zDisableProviderResponse,
       zLogoutAuthResponse,
       zAuthStatusResponse,
+      zQuotaStatusResponse,
       zNewSessionResponse,
       zListSessionsResponse,
       zDeleteSessionResponse,
@@ -4121,21 +4289,43 @@ export const zCompleteElicitationNotification = z.object({
 });
 
 /**
- * **UNSTABLE**
+ * Notification the Agent sends when its authentication status changes.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * Carries the same fields as the `auth/status` response. Each notification is a
+ * complete snapshot that replaces the status the Client holds. It applies to the
+ * whole connection, not to one session.
  *
- * Notification sent by the Agent when its authentication status changes.
+ * Agents that advertise the `auth.status` capability MAY send it at any time after
+ * `initialize`, and SHOULD only send it when the reported status differs from the
+ * last one sent on the connection.
  *
- * Carries the same fields as the `auth/status` response. Agents that advertise the
- * `auth.status` capability MAY send it at any time after `initialize`, and SHOULD only
- * send it when the reported status differs from the last one sent on the connection.
- *
- * @experimental
+ * See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/draft/authentication#status-updates)
  */
 export const zAuthStatusUpdateNotification = z.object({
   state: zAuthState,
   accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Notification sent by the Agent when the quota data it holds changes.
+ *
+ * Carries the same fields as the `quota/status` response. Each notification is a full
+ * snapshot that replaces the one the Client holds. Agents that advertise the `quota`
+ * capability MAY send it at any time after `initialize`, and SHOULD NOT send a snapshot
+ * that is the same as the last one sent on the connection.
+ *
+ * @experimental
+ */
+export const zQuotaStatusUpdateNotification = z.object({
+  pools: requiredDefaultOnError(vecSkipError(zQuotaPool), () => []),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -4159,6 +4349,7 @@ export const zAgentNotification = z.object({
       zUpdateSessionNotification,
       zCompleteElicitationNotification,
       zAuthStatusUpdateNotification,
+      zQuotaStatusUpdateNotification,
       zExtNotification,
     ])
     .nullish(),
@@ -4518,20 +4709,39 @@ export const zLogoutAuthRequest = z.object({
 });
 
 /**
+ * Request parameters for the `auth/status` method.
+ *
+ * Asks the Agent for its current authentication status. The request has no
+ * parameters of its own.
+ *
+ * Clients MUST NOT call this method unless the Agent advertises the `auth.status`
+ * capability. Agents MUST NOT change any state when they handle it, and MUST NOT
+ * reject it with `-32000` (Authentication required), because Clients call it to
+ * learn whether authentication is required.
+ *
+ * See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v2/draft/authentication#querying-the-status)
+ */
+export const zAuthStatusRequest = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * **UNSTABLE**
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Request parameters for the `auth/status` method.
+ * Request parameters for the `quota/status` method.
  *
- * Queries the Agent's current authentication state without changing it.
- *
- * Agents MUST NOT reject it with `-32000` (Authentication required), since Clients call it to learn
- * whether authentication is required.
+ * Asks the Agent for a snapshot of every quota pool it knows about for the accounts it
+ * uses. The request names no session, so Clients can send it at any time after
+ * `initialize`.
  *
  * @experimental
  */
-export const zAuthStatusRequest = z.object({
+export const zQuotaStatusRequest = z.object({
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -5181,6 +5391,7 @@ export const zClientRequest = z.object({
       zDisableProviderRequest,
       zLogoutAuthRequest,
       zAuthStatusRequest,
+      zQuotaStatusRequest,
       zNewSessionRequest,
       zListSessionsRequest,
       zDeleteSessionRequest,

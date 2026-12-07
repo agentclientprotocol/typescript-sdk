@@ -6930,6 +6930,176 @@ describe("schema v1.35.0: unstable mcp/message attribution", () => {
   });
 });
 
+describe("schema v1.36.0: stable auth status and speed, unstable quota", () => {
+  it("serves auth/status and auth/status_update through the stable entrypoint", async () => {
+    const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
+    const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
+    const statusUpdates: Array<stableSdk.AuthStatusUpdateNotification> = [];
+    // A state this SDK does not know, a malformed optional field, and an
+    // account without its required label.
+    const status = {
+      state: "future_state",
+      accounts: [{ label: "Work", active: true, email: false }, { name: "x" }],
+    };
+
+    const { client: agentClient } = stableSdk
+      .agent()
+      .onRequest(stableSdk.methods.agent.auth.status, () => status as never)
+      .connect(
+        stableSdk.ndJsonStream(agentToClient.writable, clientToAgent.readable),
+      );
+    await stableSdk
+      .client()
+      .onNotification(
+        stableSdk.methods.client.auth.statusUpdate,
+        ({ params }) => {
+          statusUpdates.push(params);
+        },
+      )
+      .connectWith(
+        stableSdk.ndJsonStream(clientToAgent.writable, agentToClient.readable),
+        async (agent) => {
+          // Clients treat a state they do not recognize as `unknown`.
+          await expect(
+            agent.request(stableSdk.methods.agent.auth.status, {}),
+          ).resolves.toEqual({
+            state: "future_state",
+            accounts: [{ label: "Work", active: true }],
+          });
+          await agentClient.notify(
+            stableSdk.methods.client.auth.statusUpdate,
+            status as never,
+          );
+          await until(() => statusUpdates.length === 1);
+        },
+      );
+    expect(statusUpdates).toEqual([
+      { state: "future_state", accounts: [{ label: "Work", active: true }] },
+    ]);
+    expect(
+      stableZod.zAgentCapabilities.parse({ auth: { status: {} } }),
+    ).toMatchObject({ auth: { status: {} } });
+  });
+
+  it("parses the speed category from the stable entrypoint", () => {
+    const category: stableSdk.SessionConfigOptionCategory = "speed";
+    expect(
+      stableZod.zSessionConfigOption.parse({
+        type: "select",
+        id: "speed",
+        name: "Speed",
+        category,
+        currentValue: "fast",
+        options: [
+          { value: "standard", name: "Standard" },
+          { value: "fast", name: "Fast" },
+        ],
+      }),
+    ).toMatchObject({ category: "speed", currentValue: "fast" });
+  });
+
+  it("round-trips quota/status and quota/status_update", async () => {
+    const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
+    const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
+    const quotaUpdates: Array<sdk.QuotaStatusUpdateNotification> = [];
+    const meter = {
+      meterId: "five_hour",
+      label: "5-hour limit",
+      usedPercent: 92,
+      window: "PT5H",
+      resetsAt: "2026-10-06T18:00:00Z",
+      status: "warning",
+    };
+    // A pool state and a meter status this SDK does not know, a malformed
+    // optional field, a meter without its ID, and a pool without its ID.
+    const snapshot = {
+      pools: [
+        {
+          poolId: "plan",
+          label: "Plan usage",
+          state: "future_state",
+          meters: [
+            { ...meter, status: "future_status", used: "lots" },
+            { label: "no ID" },
+          ],
+        },
+        { label: "no ID", meters: [] },
+      ],
+    };
+
+    const { client: agentClient } = createAgent()
+      .onRequest(AGENT_METHODS.quota_status, () => snapshot as never)
+      .connect(ndJsonStream(agentToClient.writable, clientToAgent.readable));
+    await createClient()
+      .onNotification(CLIENT_METHODS.quota_status_update, ({ params }) => {
+        quotaUpdates.push(params);
+      })
+      .connectWith(
+        ndJsonStream(clientToAgent.writable, agentToClient.readable),
+        async (agent) => {
+          const parsed = {
+            pools: [
+              {
+                poolId: "plan",
+                label: "Plan usage",
+                state: "future_state",
+                meters: [{ ...meter, status: "future_status" }],
+              },
+            ],
+          };
+          await expect(
+            agent.request(methods.agent.quota.status, {}),
+          ).resolves.toEqual(parsed);
+          await agentClient.notify(
+            methods.client.quota.statusUpdate,
+            snapshot as never,
+          );
+          await until(() => quotaUpdates.length === 1);
+          expect(quotaUpdates).toEqual([parsed]);
+        },
+      );
+    expect(methods.agent.quota.status).toBe("quota/status");
+    expect(methods.client.quota.statusUpdate).toBe("quota/status_update");
+    expect(unstableZod.zAgentCapabilities.parse({ quota: {} })).toMatchObject({
+      quota: {},
+    });
+  });
+
+  it("delivers -32003 (Quota exceeded) with its data", async () => {
+    const data = {
+      poolId: "plan",
+      meterId: "five_hour",
+      resetsAt: "2026-10-06T18:00:00Z",
+    };
+    await createClient().connectWith(
+      createAgent().onRequest(AGENT_METHODS.session_prompt, () => {
+        throw new RequestError(-32003, "5-hour limit reached", data);
+      }),
+      async (agent) => {
+        await expect(
+          agent.request(AGENT_METHODS.session_prompt, {
+            sessionId: "s1",
+            prompt: [{ type: "text", text: "Hi" }],
+          }),
+        ).rejects.toMatchObject({
+          code: -32003,
+          message: "5-hour limit reached",
+          data,
+        });
+      },
+    );
+  });
+
+  it("keeps quota out of the stable entrypoint", () => {
+    expect(stableSdk.methods.agent).not.toHaveProperty("quota");
+    expect(stableSdk.methods.client).not.toHaveProperty("quota");
+    expect(stableZod).not.toHaveProperty("zQuotaStatusResponse");
+    expect(
+      stableZod.zAgentCapabilities.parse({ quota: {} }),
+    ).not.toHaveProperty("quota");
+  });
+});
+
 describe("v1 dispatch order", () => {
   const sessionId = "session-1";
   const chunkUpdate: AnyMessage = {

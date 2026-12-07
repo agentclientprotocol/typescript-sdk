@@ -106,14 +106,14 @@
  * When a response is lost, for example because the connection ended, the
  * request may still have taken effect. `session/resume`, `session/list`,
  * `session/close`, `session/delete`, `session/set_config_option`,
- * `auth/login`, `auth/logout`, `tool_call/cancel`, and `terminal/cancel` can
- * be sent again with the same parameters. Send `session/set_config_option`
- * again before you change that option further, because a late retry
- * overwrites the later change. A repeated `session/new` creates a second
- * session. A repeated `session/prompt` inserts a second user message unless
- * both attempts carry the same `idempotencyKey` and the agent still
- * recognizes it. A successful `session/resume` does not show which keys the
- * agent kept, so do not resend an unanswered prompt automatically when a
+ * `auth/login`, `auth/logout`, `auth/status`, `tool_call/cancel`, and
+ * `terminal/cancel` can be sent again with the same parameters. Send
+ * `session/set_config_option` again before you change that option further,
+ * because a late retry overwrites the later change. A repeated `session/new`
+ * creates a second session. A repeated `session/prompt` inserts a second user
+ * message unless both attempts carry the same `idempotencyKey` and the agent
+ * still recognizes it. A successful `session/resume` does not show which keys
+ * the agent kept, so do not resend an unanswered prompt automatically when a
  * duplicate would matter. Tell the user that the prompt might already have
  * run and let them decide. Notifications are not sent again. A later copy of
  * `session/cancel` can cancel newer foreground work or a newly held prompt.

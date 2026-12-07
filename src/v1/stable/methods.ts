@@ -12,6 +12,9 @@ export const methods = {
     initialize: schema.AGENT_METHODS.initialize,
     authenticate: schema.AGENT_METHODS.authenticate,
     logout: schema.AGENT_METHODS.logout,
+    auth: {
+      status: schema.AGENT_METHODS.auth_status,
+    },
     session: {
       new: schema.AGENT_METHODS.session_new,
       load: schema.AGENT_METHODS.session_load,
@@ -44,6 +47,9 @@ export const methods = {
     elicitation: {
       create: schema.CLIENT_METHODS.elicitation_create,
       complete: schema.CLIENT_METHODS.elicitation_complete,
+    },
+    auth: {
+      statusUpdate: schema.CLIENT_METHODS.auth_status_update,
     },
   },
   protocol: {

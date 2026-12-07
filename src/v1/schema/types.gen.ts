@@ -1473,6 +1473,7 @@ export type AgentResponse =
         | InitializeResponse
         | AuthenticateResponse
         | LogoutResponse
+        | AuthStatusResponse
         | NewSessionResponse
         | LoadSessionResponse
         | ListSessionsResponse
@@ -1891,12 +1892,41 @@ export type SessionCloseCapabilities = {
  */
 export type AgentAuthCapabilities = {
   /**
+   * Whether the Agent supports the `auth/status` method.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent does not advertise support.
+   * Supplying `{}` means the Agent supports the `auth/status` method and can send
+   * `auth/status_update` notifications.
+   */
+  status?: AuthStatusCapabilities | null;
+  /**
    * Whether the agent supports the logout method.
    *
    * Optional. Omitted or `null` both mean the agent does not advertise support.
    * Supplying `{}` means the agent supports the logout method.
    */
   logout?: LogoutCapabilities | null;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Authentication status capabilities supported by the Agent.
+ *
+ * Supplying `{}` means the Agent supports the `auth/status` method and can send
+ * `auth/status_update` notifications.
+ *
+ * See protocol docs: [Authentication status](https://agentclientprotocol.com/protocol/v1/authentication#authentication-status)
+ */
+export type AuthStatusCapabilities = {
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -2087,6 +2117,113 @@ export type LogoutResponse = {
 };
 
 /**
+ * Response to the `auth/status` method.
+ *
+ * Reports whether the user needs to sign in and which accounts the Agent uses.
+ *
+ * See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/authentication#querying-the-status)
+ */
+export type AuthStatusResponse = {
+  /**
+   * Whether the Agent can start a session without the user signing in first.
+   *
+   * Clients use this field to decide whether to offer sign-in. Clients MUST treat
+   * a value they do not recognize as `unknown`.
+   */
+  state: AuthState;
+  /**
+   * The accounts and credentials the Agent has configured, for display only.
+   *
+   * Optional. Omitted and empty are equivalent and mean no accounts are reported.
+   * Agents that hold several accounts or credentials SHOULD list each of them and
+   * mark the ones in use with `active`.
+   */
+  accounts?: Array<AuthAccount>;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * The Agent's authentication state.
+ *
+ * It says whether the user needs to sign in before the Agent can start a session.
+ *
+ * See protocol docs: [States](https://agentclientprotocol.com/protocol/v1/authentication#states)
+ */
+export type AuthState =
+  "authenticated" | "unauthenticated" | "not_required" | "unknown" | string;
+
+/**
+ * An account or credential the Agent has configured, such as a signed-in user
+ * account or an API key.
+ *
+ * All fields are for display only. Agents MUST NOT put secrets in any field.
+ * Clients MUST NOT use the fields as stable account identifiers.
+ * Clients SHOULD NOT log `name`, `email`, or `organization`, or send them
+ * elsewhere, such as to telemetry.
+ *
+ * See protocol docs: [Accounts](https://agentclientprotocol.com/protocol/v1/authentication#accounts)
+ */
+export type AuthAccount = {
+  /**
+   * Human-readable name for the account, for example `Claude Max`,
+   * `OpenAI API key`, or `Vertex AI`. Clients can show it on its own.
+   */
+  label: string;
+  /**
+   * Short description shown with the label, such as the credential source
+   * `API key helper`. Agents MUST NOT put credentials in this field.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no description is reported.
+   */
+  description?: string | null;
+  /**
+   * Whether the Agent currently uses this account by default.
+   *
+   * Several accounts can be active, for example one per provider.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent does not say whether it uses this account.
+   */
+  active?: boolean | null;
+  /**
+   * Display name of the user, such as a username or full name.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no name is reported.
+   */
+  name?: string | null;
+  /**
+   * Email address of the user.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no email is reported.
+   */
+  email?: string | null;
+  /**
+   * Display name of the organization, team, or workspace the account is using.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no organization is reported.
+   */
+  organization?: string | null;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
  * Response from creating a new session.
  *
  * See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v1/session-setup#creating-a-session)
@@ -2235,7 +2372,7 @@ export type SessionConfigId = string;
  * Category names that do not begin with `_` are reserved for the ACP spec.
  */
 export type SessionConfigOptionCategory =
-  "mode" | "model" | "model_config" | "thought_level" | string;
+  "mode" | "model" | "model_config" | "speed" | "thought_level" | string;
 
 /**
  * Unique identifier for a session configuration option value.
@@ -2615,6 +2752,7 @@ export type AgentNotification = {
   params?:
     | SessionNotification
     | CompleteElicitationNotification
+    | AuthStatusUpdateNotification
     | ExtNotification
     | null;
 };
@@ -3684,6 +3822,47 @@ export type CompleteElicitationNotification = {
 };
 
 /**
+ * Notification the Agent sends when its authentication status changes.
+ *
+ * Carries the same fields as the `auth/status` response. Each notification is a
+ * complete snapshot that replaces the status the Client holds. It applies to the
+ * whole connection, not to one session.
+ *
+ * Agents that advertise the `auth.status` capability MAY send it at any time after
+ * `initialize`, and SHOULD only send it when the reported status differs from the
+ * last one sent on the connection.
+ *
+ * See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/authentication#status-updates)
+ */
+export type AuthStatusUpdateNotification = {
+  /**
+   * Whether the Agent can start a session without the user signing in first.
+   *
+   * Clients use this field to decide whether to offer sign-in. Clients MUST treat
+   * a value they do not recognize as `unknown`.
+   */
+  state: AuthState;
+  /**
+   * The accounts and credentials the Agent has configured, for display only.
+   *
+   * Optional. Omitted and empty are equivalent and mean no accounts are reported.
+   * Agents that hold several accounts or credentials SHOULD list each of them and
+   * mark the ones in use with `active`.
+   */
+  accounts?: Array<AuthAccount>;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
  * Allows either side to send an arbitrary notification that is not part of the ACP spec.
  * Extension notifications provide a way to send one-way messages for custom functionality
  * while maintaining protocol compatibility.
@@ -3711,6 +3890,7 @@ export type ClientRequest = {
     | InitializeRequest
     | AuthenticateRequest
     | LogoutRequest
+    | AuthStatusRequest
     | NewSessionRequest
     | LoadSessionRequest
     | ListSessionsRequest
@@ -3830,7 +4010,7 @@ export type ClientCapabilities = {
 /**
  * File system capabilities that a client may support.
  *
- * See protocol docs: [FileSystem](https://agentclientprotocol.com/protocol/v1/initialization#filesystem)
+ * See protocol docs: [FileSystem](https://agentclientprotocol.com/protocol/v1/initialization#file-system)
  */
 export type FileSystemCapabilities = {
   /**
@@ -4109,6 +4289,32 @@ export type AuthenticateRequest = {
  * Terminates the current authenticated session.
  */
 export type LogoutRequest = {
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Request parameters for the `auth/status` method.
+ *
+ * Asks the Agent for its current authentication status. The request has no
+ * parameters of its own.
+ *
+ * Clients MUST NOT call this method unless the Agent advertises the `auth.status`
+ * capability. Agents MUST NOT change any state when they handle it, and MUST NOT
+ * reject it with `-32000` (Authentication required), because Clients call it to
+ * learn whether authentication is required.
+ *
+ * See protocol docs: [Querying the status](https://agentclientprotocol.com/protocol/v1/authentication#querying-the-status)
+ */
+export type AuthStatusRequest = {
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at

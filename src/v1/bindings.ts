@@ -1196,11 +1196,18 @@ const agentRequestSpecs = {
     schema.LogoutResponse | void,
     schema.LogoutResponse
   >(schema.AGENT_METHODS.logout, validate.zLogoutRequest, emptyObjectResponse),
-  unstable_authStatus: requestSpec<
-    schema.AuthStatusRequest,
-    schema.AuthStatusResponse
-  >(schema.AGENT_METHODS.auth_status, validate.zAuthStatusRequest, (response) =>
-    validate.zAuthStatusResponse.parse(response),
+  authStatus: requestSpec<schema.AuthStatusRequest, schema.AuthStatusResponse>(
+    schema.AGENT_METHODS.auth_status,
+    validate.zAuthStatusRequest,
+    (response) => validate.zAuthStatusResponse.parse(response),
+  ),
+  unstable_quotaStatus: requestSpec<
+    schema.QuotaStatusRequest,
+    schema.QuotaStatusResponse
+  >(
+    schema.AGENT_METHODS.quota_status,
+    validate.zQuotaStatusRequest,
+    (response) => validate.zQuotaStatusResponse.parse(response),
   ),
   prompt: requestSpec<schema.PromptRequest, schema.PromptResponse>(
     schema.AGENT_METHODS.session_prompt,
@@ -1295,10 +1302,14 @@ const clientNotificationSpecs = {
     schema.CLIENT_METHODS.elicitation_complete,
     validate.zCompleteElicitationNotification,
   ),
-  unstable_authStatusUpdate:
-    notificationSpec<schema.AuthStatusUpdateNotification>(
-      schema.CLIENT_METHODS.auth_status_update,
-      validate.zAuthStatusUpdateNotification,
+  authStatusUpdate: notificationSpec<schema.AuthStatusUpdateNotification>(
+    schema.CLIENT_METHODS.auth_status_update,
+    validate.zAuthStatusUpdateNotification,
+  ),
+  unstable_quotaStatusUpdate:
+    notificationSpec<schema.QuotaStatusUpdateNotification>(
+      schema.CLIENT_METHODS.quota_status_update,
+      validate.zQuotaStatusUpdateNotification,
     ),
 };
 
@@ -1439,12 +1450,23 @@ export type AgentRequestHandlersByMethod = {
     schema.LogoutResponse | void
   >;
   /**
-   * Handles `auth/status`. It must not change any agent state, and it must
-   * not fail with `auth_required` (`-32000`).
+   * Handles `auth/status`, which a client can send at any time after
+   * `initialize`. Handling it must not change any agent state, and it must not
+   * fail with `-32000` (Authentication required). If a check would take long,
+   * answer `state: "unknown"` and send `auth/status_update` when it completes.
    */
   [schema.AGENT_METHODS.auth_status]: AgentRequestHandler<
     schema.AuthStatusRequest,
     schema.AuthStatusResponse
+  >;
+  /**
+   * Handles `quota/status`. Answer with every pool the agent knows about, or
+   * an empty `pools` list when it has no quota data. The snapshot must be at
+   * least as recent as the last `quota/status_update` sent on the connection.
+   */
+  [schema.AGENT_METHODS.quota_status]: AgentRequestHandler<
+    schema.QuotaStatusRequest,
+    schema.QuotaStatusResponse
   >;
   [schema.AGENT_METHODS.session_prompt]: AgentRequestHandler<
     schema.PromptRequest,
@@ -1544,8 +1566,23 @@ export type ClientNotificationHandlersByMethod = {
     .session_update]: ClientNotificationHandler<schema.SessionNotification>;
   [schema.CLIENT_METHODS
     .elicitation_complete]: ClientNotificationHandler<schema.CompleteElicitationNotification>;
+  /**
+   * Handles `auth/status_update`. Each notification is a complete snapshot
+   * that replaces the status you hold for the whole connection. Treat a
+   * `state` you do not recognize as `unknown`. `accounts` is for display
+   * only: do not use it to decide whether to sign in, and do not log `name`,
+   * `email`, or `organization`.
+   */
   [schema.CLIENT_METHODS
     .auth_status_update]: ClientNotificationHandler<schema.AuthStatusUpdateNotification>;
+  /**
+   * Handles `quota/status_update`. Each notification is a complete snapshot
+   * that replaces the one you hold for the whole connection. A pool or meter
+   * missing from it no longer applies. Agents never replay it, so call
+   * `quota/status` on a new connection.
+   */
+  [schema.CLIENT_METHODS
+    .quota_status_update]: ClientNotificationHandler<schema.QuotaStatusUpdateNotification>;
 };
 
 /**
