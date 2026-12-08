@@ -87,6 +87,30 @@ describe("preserveCustomPayload", () => {
     expect(passthrough.parse("plain")).toBe("plain");
   });
 
+  it("parses a value only with the options its tag can match", () => {
+    const parsedBy: string[] = [];
+    const variant = (mode: string) =>
+      z.object({
+        mode: z.literal(mode),
+        value: z.unknown().transform((value) => {
+          parsedBy.push(mode);
+          return value;
+        }),
+      });
+    const tagged = preserveCustomPayload(
+      z.union([
+        variant("a"),
+        variant("b"),
+        excludeKnownTags(z.object({ mode: z.string() }), "mode", ["a", "b"]),
+      ]),
+      "mode",
+      ["a", "b"],
+    );
+
+    tagged.parse({ mode: "b", value: 1 });
+    expect(parsedBy).toEqual(["b"]);
+  });
+
   it("rethrows an error thrown by the inner schema", () => {
     const throwing = preserveCustomPayload(
       z.object({ mode: z.string() }).transform(() => {

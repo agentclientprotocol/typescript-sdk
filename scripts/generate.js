@@ -30,7 +30,8 @@ const CHECK_GENERATED = process.argv.includes("--check");
 //   2. The union/intersection $resolvers wrap the emitted zod validators:
 //      excludeKnownTags on the catch-all member (reject malformed known
 //      variants) and preserveCustomPayload around each annotated def (keep
-//      vendor payloads). Both helpers live in src/core/schema-deserialize.ts.
+//      vendor payloads, and parse a value only with the variants its tag can
+//      match). Both helpers live in src/core/schema-deserialize.ts.
 //   3. emitExtensibleUnionGuards writes each lane's guards.gen.ts — validated,
 //      declaration-merged type guards consumers use to narrow the unions.
 //   4. For a lane with `brandUnknownVariants`, brandedTypesSource splits each
