@@ -105,6 +105,59 @@ export function excludeKnownTags<Schema extends z.ZodType>(
 }
 
 /**
+ * Returns the literal value that `option` requires for `key`, if it requires
+ * one. A tagged variant is an object with a literal for `key`, or an
+ * intersection with one, such as
+ * `zContentChunk.and(z.object({ sessionUpdate: z.literal("user_message_chunk") }))`.
+ */
+function literalTag(option: z.core.$ZodType, key: string): unknown {
+  if (option instanceof z.ZodIntersection) {
+    return (
+      literalTag(option.def.left, key) ?? literalTag(option.def.right, key)
+    );
+  }
+  if (option instanceof z.ZodObject) {
+    const field = option.shape[key];
+    if (field instanceof z.ZodLiteral) return field.value;
+  }
+  return undefined;
+}
+
+/**
+ * Returns a function that picks the schema to parse a value with, given the
+ * value's tag for `key`. The tag is `undefined` when the value has no string
+ * tag.
+ *
+ * zod tries a union's options in order, so a value is parsed against every
+ * option ahead of the one that matches. For a union, the picked schema keeps
+ * only the options that require the value's tag and the options that require
+ * no tag, in their original order. An option that requires a different tag
+ * can never match, so the result is the same as parsing with the whole union.
+ * A value without a string tag, or a schema that is not a union, is parsed
+ * with `schema` itself.
+ */
+function selectOptionsByTag(
+  schema: z.ZodType,
+  key: string,
+): (tag: string | undefined) => z.ZodType {
+  if (!(schema instanceof z.ZodUnion)) return () => schema;
+  const { options } = schema;
+  const tags = options.map((option) => literalTag(option, key));
+  const optionsFor = (tag: unknown) =>
+    z.union(
+      options.filter(
+        (_, index) => tags[index] === undefined || tags[index] === tag,
+      ),
+    );
+  const byTag = new Map<unknown, z.ZodType>();
+  for (const tag of tags) {
+    if (tag !== undefined) byTag.set(tag, optionsFor(tag));
+  }
+  const untagged = optionsFor(undefined);
+  return (tag) => (tag === undefined ? schema : (byTag.get(tag) ?? untagged));
+}
+
+/**
  * Restores the `unevaluatedProperties`/`additionalProperties: true` semantics
  * of an extensible union's custom catch-all variant, which the generated
  * object schemas drop: a custom variant's extra properties are its payload,
@@ -113,17 +166,21 @@ export function excludeKnownTags<Schema extends z.ZodType>(
  * invalid values salvaged to defaults — keep their parsed results; keys it
  * did NOT evaluate arrive raw, even ones a losing variant would have salvaged
  * (e.g. a malformed `_meta` on a custom multi-select item).
+ *
+ * A value is parsed only with the variants its tag can match, as described in
+ * `selectOptionsByTag`.
  */
 export function preserveCustomPayload<Schema extends z.ZodType>(
   schema: Schema,
   key: string,
   knownTags: ReadonlyArray<string>,
 ): z.ZodType<z.output<Schema>, z.input<Schema>> {
+  const selectOptions = selectOptionsByTag(schema, key);
   return z.unknown().transform((value, context): z.output<Schema> => {
-    const parsed = parseNested(schema, value, context);
+    const tag = stringTag(value, key);
+    const parsed = parseNested(selectOptions(tag), value, context);
     if (parsed === z.NEVER) return z.NEVER;
     const output = parsed as Record<string, unknown>;
-    const tag = stringTag(value, key);
     if (tag !== undefined && !knownTags.includes(tag)) {
       const raw = value as Record<string, unknown>;
       for (const [property, rawValue] of Object.entries(raw)) {
