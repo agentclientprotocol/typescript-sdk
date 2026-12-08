@@ -286,6 +286,7 @@ async function generateSchema(config, checkGenerated) {
     config.name,
   );
   const defExclusions = annotateExtensibleUnions(jsonSchema.$defs);
+  const anyValueUnions = annotateAnyValueUnions(jsonSchema.$defs, config.name);
   annotateOpenObjects(jsonSchema.$defs);
   const exclusiveOneOfs = annotateOneOfUnions(jsonSchema.$defs, config.name);
   const forbiddenKeyObjects = annotateForbiddenKeys(
@@ -339,6 +340,7 @@ async function generateSchema(config, checkGenerated) {
         dates: { offset: true },
         $resolvers: createDeserializationResolvers(
           defExclusions,
+          anyValueUnions,
           config.schemaDeserializeImport,
         ),
       }),
@@ -360,6 +362,14 @@ async function generateSchema(config, checkGenerated) {
       `Custom variants (unknown \`${exclusion.key}\` values) keep their extra\n` +
         `properties exactly as received; unlike known variants, those keys\n` +
         `bypass lenient-field salvage and arrive unvalidated.`,
+    );
+  }
+  for (const name of anyValueUnions) {
+    zodDocs = appendDocNote(
+      zodDocs,
+      `export const z${name} =`,
+      `Accepts any value and returns it as received. The schema's\n` +
+        `variants describe the shapes ACP defines but reject no value.`,
     );
   }
   const zod = await formatStable(zodDocs);
@@ -398,6 +408,16 @@ async function generateSchema(config, checkGenerated) {
         `[${config.name}] Expected exactly ${expected} ${marker} call sites ` +
           `in zod.gen.ts, found ${found}; the resolvers' handling may have ` +
           `drifted from the schema`,
+      );
+    }
+  }
+  // A def recorded by annotateAnyValueUnions that is not `z.unknown()` is a
+  // zod union again, which strips keys from the objects it accepts.
+  for (const name of anyValueUnions) {
+    if (!zod.includes(`export const z${name} = z.unknown();`)) {
+      throw new Error(
+        `[${config.name}] Expected z${name} to be z.unknown() in zod.gen.ts; ` +
+          `the union resolver's handling may have drifted from the schema`,
       );
     }
   }
@@ -772,6 +792,49 @@ function annotateOpenObjects(value) {
       node[OPEN_OBJECT_ATTR] = true;
     }
   });
+}
+
+// A union whose last `anyOf` variant has no constraints (the v2 `ErrorData`
+// ends in `{ "title": "Other" }`) accepts every value, so its other variants
+// only describe shapes and never reject one. zod's union still tries them
+// first, and an object variant strips the keys it does not declare: custom
+// error data such as `{ errorKind: "rate_limit" }` matched
+// `QuotaExceededErrorData`, whose fields are all optional, and parsed as `{}`.
+// The Rust schema crate keeps such a value as raw JSON. Record each such def
+// for the union resolver, which emits `z.unknown()` for it; the generated
+// types keep the variants. A variant like that anywhere other than last in
+// the `anyOf` of a named def fails generation. Returns the def names for the
+// drift check.
+function annotateAnyValueUnions(schemaDefs, lane) {
+  const names = new Set();
+  for (const [name, def] of Object.entries(schemaDefs)) {
+    walkCombinators(def, `#/$defs/${name}`, (node, path) => {
+      const variants = node.anyOf ?? node.oneOf;
+      if (!Array.isArray(variants) || !variants.some(acceptsAnyValue)) return;
+      if (
+        node !== def ||
+        variants !== def.anyOf ||
+        variants.findIndex(acceptsAnyValue) !== variants.length - 1
+      ) {
+        throw new Error(
+          `[${lane}] ${path}: unsupported union with a variant that accepts ` +
+            `any value; expected it as the last anyOf variant of a named def`,
+        );
+      }
+      names.add(name);
+    });
+  }
+  return names;
+}
+
+// Whether a schema accepts every value: it has no keyword besides its title
+// and description.
+function acceptsAnyValue(schema) {
+  return (
+    schema !== null &&
+    typeof schema === "object" &&
+    Object.keys(schema).every((key) => key === "title" || key === "description")
+  );
 }
 
 // JSON Schema `oneOf` requires exactly one branch to match, but hey-api emits
@@ -1792,6 +1855,7 @@ function pascalCase(value) {
 
 function createDeserializationResolvers(
   defExclusions,
+  anyValueUnions,
   schemaDeserializeImport,
 ) {
   return {
@@ -1967,6 +2031,13 @@ function createDeserializationResolvers(
     // union like MultiSelectItems), also wrap it in preserveCustomPayload so
     // a custom variant's vendor payload survives the stripping parse.
     union(ctx) {
+      // A def recorded by annotateAnyValueUnions accepts every value, so it
+      // parses as the value received.
+      if (anyValueUnions.has(namedDef(ctx))) {
+        ctx.chain.current = ctx.$(ctx.plugin.imports.z).attr("unknown").call();
+        return ctx.chain.current;
+      }
+
       const oneOfKeys = ctx.schemas.map((member) => member[ONE_OF_KEYS_ATTR]);
       if (oneOfKeys.some(Boolean)) {
         if (!oneOfKeys.every(Boolean) || ctx.schemas.some(memberExclusion)) {
@@ -2080,12 +2151,20 @@ function memberAttribute(member, attribute) {
 // occurrences of the same shapes reference the def by $ref and must not be
 // double-wrapped.
 function annotatedDefExclusion(ctx, defExclusions) {
+  const name = namedDef(ctx);
+  return name === undefined ? undefined : defExclusions.get(name);
+}
+
+// The name of the def a resolver is emitting when it is the named def itself
+// (path `components/schemas/<Name>`), and undefined for any schema nested in
+// a def.
+function namedDef(ctx) {
   const segments = fromRef(ctx.path) ?? ctx.path;
   if (!Array.isArray(segments) || segments.length !== 3) return undefined;
   if (segments[0] !== "components" || segments[1] !== "schemas") {
     return undefined;
   }
-  return defExclusions.get(segments[2]);
+  return segments[2];
 }
 
 function extensibleUnionExpression(

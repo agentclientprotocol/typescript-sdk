@@ -205,6 +205,25 @@ describe("v2 schema parsing matches the Rust schema crate", () => {
       ).toBe(false);
     });
 
+    it.each([
+      [
+        "custom data",
+        { errorKind: "rate_limit", rateLimit: { resetsAt: 1700000000 } },
+      ],
+      [
+        "a defined shape with an extra key",
+        { sessionId: "session-1", detail: "closed" },
+      ],
+      [
+        "a defined shape with a malformed _meta",
+        { requested: 3, supported: [2], _meta: 1 },
+      ],
+      ["a string", "Rate limited"],
+    ])("keeps an error's data as received: %s", (_name, data) => {
+      const error = { code: -32603, message: "Failed", data };
+      expect(zod.zError.parse(error)).toEqual(error);
+    });
+
     it("requires exactly one of sessionId / requestId in an elicitation scope", () => {
       const urlMode = {
         elicitationId: "elicitation-1",
