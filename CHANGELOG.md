@@ -2,6 +2,19 @@
 
 Migration guide: [Stable and unstable protocol entrypoints](MIGRATION_STABLE_UNSTABLE.md).
 
+## [2.13.1](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.13.0...v2.13.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **v2:** negotiate a repeated initialize across the router's versions ([#388](https://github.com/agentclientprotocol/typescript-sdk/issues/388)) ([53983b4](https://github.com/agentclientprotocol/typescript-sdk/commit/53983b48f8c046de5d6769542960563634770979)), closes [#386](https://github.com/agentclientprotocol/typescript-sdk/issues/386)
+
+
+### Performance Improvements
+
+* parse each session/update once without building ZodErrors ([#390](https://github.com/agentclientprotocol/typescript-sdk/issues/390)) ([921fa47](https://github.com/agentclientprotocol/typescript-sdk/commit/921fa478e7e043fbb85930152ebd71c0a75f4c1d)), closes [#387](https://github.com/agentclientprotocol/typescript-sdk/issues/387)
+* parse extensible union values only with the variants their tag can match ([#391](https://github.com/agentclientprotocol/typescript-sdk/issues/391)) ([9b12df0](https://github.com/agentclientprotocol/typescript-sdk/commit/9b12df09e38a5fc6ad1e563a09db93a89f9d5ee3))
+
 ## [2.13.0](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.12.1...v2.13.0) (2026-12-07)
 
 
