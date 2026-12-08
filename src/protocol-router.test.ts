@@ -3,6 +3,7 @@ import {
   agent as createV1AgentApp,
   methods as v1Methods,
 } from "./v1/stable/acp.js";
+import { RequestError } from "./core/jsonrpc.js";
 import { AgentProtocolRouter } from "./protocol-router.js";
 import {
   PROTOCOL_VERSION as V2_PROTOCOL_VERSION,
@@ -486,7 +487,7 @@ describe("AgentProtocolRouter", () => {
     await v1Connection.close();
   });
 
-  it("lets the selected v2 app handle a repeated initialize", async () => {
+  it("sends a repeat for the version in use to the same app", async () => {
     const received: unknown[] = [];
     const v2 = createV2AgentApp().onRequest(
       v2Methods.agent.initialize,
@@ -500,39 +501,25 @@ describe("AgentProtocolRouter", () => {
     );
     const v1 = new MockAgentConnector();
     const router = new AgentProtocolRouter().withV1(v1).withV2(v2);
-    const [clientStream, agentStream] = memoryStreamPair();
-    const lifecycle = router.connect(agentStream);
-    const writer = clientStream.writable.getWriter();
-    const reader = clientStream.readable.getReader();
+    const client = routedClient(router);
 
-    await writer.write(
-      initializeRequest(3, { info: implementation("future-client") }, 1),
-    );
-    await expect(reader.read()).resolves.toMatchObject({
-      value: { id: 1, result: { protocolVersion: 2 } },
-    });
-    await writer.write(
-      initializeRequest(
-        2,
-        {
-          info: implementation("v2-client"),
-          capabilities: { auth: { terminal: {} } },
-        },
-        2,
+    await expect(
+      client.request(
+        initializeRequest(3, { info: implementation("future-client") }, 1),
       ),
-    );
-    await expect(reader.read()).resolves.toMatchObject({
-      value: { id: 2, result: { protocolVersion: 2 } },
-    });
-    // The router does not re-route. A repeat that requests a lower version is
-    // negotiated against v2 alone, and the v2 initialization stays in effect.
-    await writer.write(initializeRequest(1, { clientCapabilities: {} }, 3));
-    await expect(reader.read()).resolves.toMatchObject({
-      value: {
-        id: 3,
-        error: { code: -32022, data: { requested: 1, supported: [2] } },
-      },
-    });
+    ).resolves.toMatchObject({ id: 1, result: { protocolVersion: 2 } });
+    await expect(
+      client.request(
+        initializeRequest(
+          2,
+          {
+            info: implementation("v2-client"),
+            capabilities: { auth: { terminal: {} } },
+          },
+          2,
+        ),
+      ),
+    ).resolves.toMatchObject({ id: 2, result: { protocolVersion: 2 } });
 
     expect(received).toEqual([
       expect.objectContaining({ info: implementation("future-client") }),
@@ -542,10 +529,184 @@ describe("AgentProtocolRouter", () => {
       }),
     ]);
     expect(v1.connectionCount).toBe(0);
-    reader.releaseLock();
-    await writer.close();
-    writer.releaseLock();
-    await lifecycle.closed;
+    await client.close();
+  });
+
+  it("negotiates a repeated initialize across the configured versions", async () => {
+    const { events, closed, router } = recordingApps();
+    const client = routedClient(router);
+
+    // A client that supports v1 and v3 offers v3, gets v2, and falls back.
+    await expect(
+      client.request(
+        initializeRequest(3, { info: implementation("client") }, 1),
+      ),
+    ).resolves.toMatchObject({ id: 1, result: { protocolVersion: 2 } });
+    await expect(
+      client.request(initializeRequest(1, { clientCapabilities: {} }, 2)),
+    ).resolves.toMatchObject({ id: 2, result: { protocolVersion: 1 } });
+    await expect(closed.v2[0]).resolves.toBeUndefined();
+
+    // Repeats work in both directions.
+    await expect(
+      client.request(
+        initializeRequest(2, { info: implementation("client") }, 3),
+      ),
+    ).resolves.toMatchObject({ id: 3, result: { protocolVersion: 2 } });
+    await expect(closed.v1[0]).resolves.toBeUndefined();
+    await expect(client.request(pingRequest(4))).resolves.toMatchObject({
+      id: 4,
+      result: {},
+    });
+
+    expect(events).toEqual([
+      "v2 connect",
+      "v2 initialize",
+      "v1 connect",
+      "v1 initialize",
+      "v2 connect",
+      "v2 initialize",
+      "v2 _test/ping",
+    ]);
+    await client.close();
+  });
+
+  it("keeps the previous initialization when the other app rejects a repeat", async () => {
+    const { events, closed, router } = recordingApps(() => {
+      throw new RequestError(-32000, "v1 is unavailable");
+    });
+    const client = routedClient(router);
+
+    await expect(
+      client.request(
+        initializeRequest(3, { info: implementation("client") }, 1),
+      ),
+    ).resolves.toMatchObject({ id: 1, result: { protocolVersion: 2 } });
+    await expect(
+      client.request(initializeRequest(1, { clientCapabilities: {} }, 2)),
+    ).resolves.toMatchObject({
+      id: 2,
+      error: { code: -32000, message: "v1 is unavailable" },
+    });
+    await expect(closed.v1[0]).resolves.toBeUndefined();
+
+    // The v2 initialization is still in effect on the v2 connection.
+    await expect(client.request(pingRequest(3))).resolves.toMatchObject({
+      id: 3,
+      result: {},
+    });
+    expect(events).toEqual([
+      "v2 connect",
+      "v2 initialize",
+      "v1 connect",
+      "v1 initialize",
+      "v2 _test/ping",
+    ]);
+    await client.close();
+  });
+
+  it("stops negotiating initialize after another request", async () => {
+    const { events, router } = recordingApps();
+    const client = routedClient(router);
+
+    await expect(
+      client.request(
+        initializeRequest(3, { info: implementation("client") }, 1),
+      ),
+    ).resolves.toMatchObject({ id: 1, result: { protocolVersion: 2 } });
+    await expect(client.request(pingRequest(2))).resolves.toMatchObject({
+      id: 2,
+      result: {},
+    });
+    // The repeat comes too late, so the v2 app rejects it.
+    await expect(
+      client.request(initializeRequest(1, { clientCapabilities: {} }, 3)),
+    ).resolves.toMatchObject({ id: 3, error: { code: -32600 } });
+
+    expect(events).toEqual(["v2 connect", "v2 initialize", "v2 _test/ping"]);
+    await client.close();
+  });
+
+  it("lets the app answer a repeat sent before the previous response", async () => {
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const v2 = createV2AgentApp().onRequest(
+      v2Methods.agent.initialize,
+      async () => {
+        await answered;
+        return {
+          protocolVersion: V2_PROTOCOL_VERSION,
+          info: implementation("v2-agent"),
+        };
+      },
+    );
+    const v1 = new MockAgentConnector();
+    const router = new AgentProtocolRouter().withV1(v1).withV2(v2);
+    const client = routedClient(router);
+
+    await client.write(
+      initializeRequest(3, { info: implementation("client") }, 1),
+    );
+    await expect(
+      client.request(initializeRequest(1, { clientCapabilities: {} }, 2)),
+    ).resolves.toMatchObject({ id: 2, error: { code: -32600 } });
+    answer();
+    await expect(client.read()).resolves.toMatchObject({
+      id: 1,
+      result: { protocolVersion: 2 },
+    });
+
+    expect(v1.connectionCount).toBe(0);
+    await client.close();
+  });
+
+  it("rejects a repeat for a version no implementation supports", async () => {
+    const { events, router } = recordingApps();
+    const client = routedClient(router);
+
+    await expect(
+      client.request(
+        initializeRequest(2, { info: implementation("client") }, 1),
+      ),
+    ).resolves.toMatchObject({ id: 1, result: { protocolVersion: 2 } });
+    await expect(
+      client.request(initializeRequest(0, { clientCapabilities: {} }, 2)),
+    ).resolves.toMatchObject({
+      id: 2,
+      error: { code: -32022, data: { requested: 0, supported: [1, 2] } },
+    });
+    await expect(client.request(pingRequest(3))).resolves.toMatchObject({
+      id: 3,
+      result: {},
+    });
+
+    expect(events).toEqual(["v2 connect", "v2 initialize", "v2 _test/ping"]);
+    await client.close();
+  });
+
+  it("starts deferred connect handlers on an app connected for a repeat", async () => {
+    const { events, router } = recordingApps();
+    const client = routedClient(router, { deferConnectHandlers: true });
+
+    await expect(
+      client.request(
+        initializeRequest(3, { info: implementation("client") }, 1),
+      ),
+    ).resolves.toMatchObject({ id: 1, result: { protocolVersion: 2 } });
+    client.lifecycle.startConnectHandlers?.();
+    await expect(
+      client.request(initializeRequest(1, { clientCapabilities: {} }, 2)),
+    ).resolves.toMatchObject({ id: 2, result: { protocolVersion: 1 } });
+
+    expect(events).toEqual([
+      "v2 initialize",
+      "v2 connect",
+      "v1 connect",
+      "v1 initialize",
+    ]);
+    await client.close();
   });
 
   it("cancels and releases the input when connector setup throws", async () => {
@@ -693,6 +854,80 @@ function hookedV2App(events: string[]): AgentConnector {
         info: implementation("hooked-v2"),
       };
     });
+}
+
+/** Creates a router over real v1 and v2 apps that record what they handle. */
+function recordingApps(
+  v1Initialize = (): { protocolVersion: number } => ({ protocolVersion: 1 }),
+) {
+  const events: string[] = [];
+  const closed = { v1: [] as Promise<void>[], v2: [] as Promise<void>[] };
+  const v1 = createV1AgentApp({ name: "v1-agent" })
+    .onConnect((connection) => {
+      events.push("v1 connect");
+      closed.v1.push(connection.closed);
+    })
+    .onRequest(v1Methods.agent.initialize, () => {
+      events.push("v1 initialize");
+      return v1Initialize();
+    })
+    .onRequest("*", ({ method }) => {
+      events.push(`v1 ${method}`);
+      return {};
+    });
+  const v2 = createV2AgentApp({ name: "v2-agent" })
+    .onConnect((connection) => {
+      events.push("v2 connect");
+      closed.v2.push(connection.closed);
+    })
+    .onRequest(v2Methods.agent.initialize, () => {
+      events.push("v2 initialize");
+      return {
+        protocolVersion: V2_PROTOCOL_VERSION,
+        info: implementation("v2-agent"),
+      };
+    })
+    .onRequest("*", ({ method }) => {
+      events.push(`v2 ${method}`);
+      return {};
+    });
+  const router = new AgentProtocolRouter().withV1(v1).withV2(v2);
+  return { events, closed, router };
+}
+
+function pingRequest(id: number): AnyRequest {
+  return { jsonrpc: "2.0", id, method: "_test/ping", params: {} };
+}
+
+/**
+ * Connects a test client through the router. `request` writes a message and
+ * reads the next response.
+ */
+function routedClient(
+  router: AgentProtocolRouter,
+  options?: AgentConnectOptions,
+) {
+  const [clientStream, agentStream] = memoryStreamPair();
+  const lifecycle = router.connect(agentStream, options);
+  const writer = clientStream.writable.getWriter();
+  const reader = clientStream.readable.getReader();
+  const read = async () => (await reader.read()).value;
+
+  return {
+    lifecycle,
+    read,
+    write: (message: AnyMessage) => writer.write(message),
+    async request(message: AnyMessage) {
+      await writer.write(message);
+      return read();
+    },
+    async close() {
+      reader.releaseLock();
+      await writer.close();
+      writer.releaseLock();
+      await lifecycle.closed;
+    },
+  };
 }
 
 async function openRoutedConnection(
