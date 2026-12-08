@@ -7,6 +7,7 @@ import {
   parseParams,
   registerAppNotification,
   registerAppRequest,
+  sharedParamsParser,
 } from "../../core/app-handlers.js";
 import type { ParamsParser } from "../../core/app-handlers.js";
 import {
@@ -2142,10 +2143,20 @@ const clientRequestSpecs = {
     received(validate.zCreateElicitationResponse),
   ),
 };
+/**
+ * Parses `session/update` params once per notification. The session update
+ * router parses every `session/update` before the app's handlers run, and a
+ * typed `session/update` handler reuses that result.
+ */
+const sessionUpdateParser = sharedParamsParser(
+  received<schema.UpdateSessionNotification>(
+    validate.zUpdateSessionNotification,
+  ),
+);
 const clientNotificationSpecs = {
   sessionUpdate: notificationSpec<schema.UpdateSessionNotification>(
     schema.CLIENT_METHODS.session_update,
-    received(validate.zUpdateSessionNotification),
+    sessionUpdateParser,
   ),
   completeElicitation: notificationSpec<schema.CompleteElicitationNotification>(
     schema.CLIENT_METHODS.elicitation_complete,
@@ -2675,9 +2686,7 @@ class SessionUpdateRouter {
     ) {
       return Handled.no(message);
     }
-    const notification = received<schema.UpdateSessionNotification>(
-      validate.zUpdateSessionNotification,
-    ).parse(message.params);
+    const notification = sessionUpdateParser.parseAndShare(message.params);
     const { update } = notification;
     const isIdle =
       guards.SessionUpdate.isStateUpdate(update) &&

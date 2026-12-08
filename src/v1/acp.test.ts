@@ -7214,3 +7214,41 @@ describe("v1 dispatch order", () => {
       });
   });
 });
+
+describe("v1 session/update parsing", () => {
+  it("parses a session/update once for the session router and a typed handler", async () => {
+    const appAgent = createAgent().onRequest(
+      AGENT_METHODS.session_new,
+      async (c) => {
+        await c.client.notify(CLIENT_METHODS.session_update, {
+          sessionId: "parse-once-session",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Hello" },
+          },
+        });
+        return { sessionId: "parse-once-session" };
+      },
+    );
+    let handled = 0;
+    const parse = vi.spyOn(unstableZod.zSessionNotification, "parse");
+
+    try {
+      await createClient()
+        .onNotification(CLIENT_METHODS.session_update, () => {
+          handled += 1;
+        })
+        .connectWith(appAgent, async (agent) => {
+          await agent.request(AGENT_METHODS.session_new, {
+            cwd: "/parse-once",
+            mcpServers: [],
+          });
+          await until(() => handled === 1);
+        });
+
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+});

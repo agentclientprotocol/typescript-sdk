@@ -37,6 +37,40 @@ export function parseParams<Params>(
   return parser.parse(params);
 }
 
+/**
+ * Creates a params parser that two handlers of the same message can share,
+ * so the message is parsed only once.
+ *
+ * The handler that runs first calls `parseAndShare`. A typed handler later in
+ * the chain uses `parse`, which returns the shared result instead of parsing
+ * the params again. Results are stored per params object.
+ *
+ * Call `parseAndShare` for every message, not only the first time a params
+ * object is seen. A peer on an in-memory stream can send the same object
+ * again after changing it, and parsing it each time keeps the shared result
+ * up to date.
+ */
+export function sharedParamsParser<Params>(parser: {
+  parse(params: unknown): Params;
+}) {
+  const results = new WeakMap<object, Params>();
+  return {
+    /** Parses the params and shares the result with `parse`. */
+    parseAndShare(params: unknown): Params {
+      const result = parser.parse(params);
+      results.set(params as object, result);
+      return result;
+    },
+    /**
+     * Returns the result shared for the params, or parses them when there is
+     * none.
+     */
+    parse(params: unknown): Params {
+      return results.get(params as object) ?? parser.parse(params);
+    },
+  };
+}
+
 type MethodSpec<Params> = {
   method: string;
   params?: ParamsParser<Params>;

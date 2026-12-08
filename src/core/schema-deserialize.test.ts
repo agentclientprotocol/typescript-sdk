@@ -87,6 +87,17 @@ describe("preserveCustomPayload", () => {
     expect(passthrough.parse("plain")).toBe("plain");
   });
 
+  it("rethrows an error thrown by the inner schema", () => {
+    const throwing = preserveCustomPayload(
+      z.object({ mode: z.string() }).transform(() => {
+        throw new Error("transform failed");
+      }),
+      "mode",
+      ["form"],
+    );
+    expect(() => throwing.parse({ mode: "form" })).toThrow("transform failed");
+  });
+
   it("forwards the inner schema's issues with their paths on failure", () => {
     const result = schema.safeParse({ mode: "form", value: "not-a-number" });
     expect(result.success).toBe(false);
