@@ -2677,13 +2677,11 @@ export const zQuotaExceededErrorData = z.object({
 
 /**
  * Schema for the `data` field of an error: the shapes ACP defines, or any other value.
+ *
+ * Accepts any value and returns it as received. The schema's
+ * variants describe the shapes ACP defines but reject no value.
  */
-export const zErrorData = z.union([
-  zUnsupportedProtocolVersionErrorData,
-  zSessionNotFoundErrorData,
-  zQuotaExceededErrorData,
-  z.unknown(),
-]);
+export const zErrorData = z.unknown();
 
 /**
  * JSON-RPC error object.
@@ -5477,15 +5475,11 @@ export const zRequestPermissionResponse = z.object({
 
 /**
  * Allowed wire representations for `ElicitationContentValue`.
+ *
+ * Accepts any value and returns it as received. The schema's
+ * variants describe the shapes ACP defines but reject no value.
  */
-export const zElicitationContentValue = z.union([
-  z.string(),
-  wideInt(),
-  z.number(),
-  z.boolean(),
-  z.array(z.string()),
-  z.unknown(),
-]);
+export const zElicitationContentValue = z.unknown();
 
 /**
  * The user accepted the elicitation and provided content.
