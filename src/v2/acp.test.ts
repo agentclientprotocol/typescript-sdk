@@ -5455,3 +5455,48 @@ describe("v2 dispatch order", () => {
       });
   });
 });
+
+describe("v2 session/update parsing", () => {
+  it("parses each session/update once, even when its params object is sent again", async () => {
+    let updateClient: AgentContext | undefined;
+    const agentApp = agent().onRequest(
+      methods.agent.initialize,
+      ({ client: agentClient }) => {
+        updateClient = agentClient;
+        return { protocolVersion: PROTOCOL_VERSION, info: agentInfo };
+      },
+    );
+    const handled: SessionUpdate[] = [];
+    const parse = vi.spyOn(unstableZod.zUpdateSessionNotification, "parse");
+
+    try {
+      await client()
+        .onNotification(methods.client.session.update, ({ params }) => {
+          handled.push(params.update);
+        })
+        .connectWith(agentApp, async (agentClient) => {
+          await agentClient.request(methods.agent.initialize, {
+            protocolVersion: PROTOCOL_VERSION,
+            info: clientInfo,
+          });
+          // An in-memory stream passes the agent's objects straight to the
+          // client, so the agent can send the same params object twice and
+          // change it in between.
+          const params: { sessionId: string; update: SessionUpdate } = {
+            sessionId: "session-1",
+            update: { sessionUpdate: "state_update", state: "running" },
+          };
+          await updateClient!.notify(methods.client.session.update, params);
+          await until(() => handled.length === 1);
+          params.update = { sessionUpdate: "state_update", state: "idle" };
+          await updateClient!.notify(methods.client.session.update, params);
+          await until(() => handled.length === 2);
+        });
+
+      expect(parse).toHaveBeenCalledTimes(2);
+      expect(handled).toMatchObject([{ state: "running" }, { state: "idle" }]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+});

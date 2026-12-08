@@ -3,6 +3,40 @@ import * as z from "zod/v4";
 type Fallback<Output> = () => Output;
 const skippedItem = Symbol("skippedItem");
 
+/**
+ * Parses `value` with `schema` for one of the helpers below. On success it
+ * returns the parsed value. On failure it adds the issues to `context` and
+ * returns `z.NEVER`, so the parse that called the helper reports them.
+ *
+ * It uses the schema's Standard Schema `validate` method instead of
+ * `safeParse`. The helpers only need the issues, and from zod 4.6 `validate`
+ * returns them without building a `ZodError`. This matters because these
+ * parses fail often, even for valid input. A union tries its variants in
+ * order, so every variant before the matching one fails.
+ */
+function parseNested<Schema extends z.ZodType>(
+  schema: Schema,
+  value: unknown,
+  context: z.core.$RefinementCtx,
+): z.output<Schema> {
+  const result = schema["~standard"].validate(value);
+  if (result instanceof Promise) {
+    // `validate` returns a promise when the schema is async or throws while
+    // parsing. The generated schemas never do either. Ignore the promise so
+    // it is not reported as an unhandled rejection, and call `parse`, which
+    // throws the same error synchronously.
+    result.catch(() => {});
+    return schema.parse(value);
+  }
+  if (!result.issues) return result.value;
+  for (const issue of result.issues) {
+    // zod reports its own issues through `validate`. They have every field of
+    // a raw issue except `input`, so add it back.
+    context.addIssue({ ...issue, input: value } as z.core.$ZodRawIssue);
+  }
+  return z.NEVER;
+}
+
 export function defaultOnError<Schema extends z.ZodType>(
   schema: Schema,
   fallback: Fallback<z.output<Schema>>,
@@ -86,16 +120,9 @@ export function preserveCustomPayload<Schema extends z.ZodType>(
   knownTags: ReadonlyArray<string>,
 ): z.ZodType<z.output<Schema>, z.input<Schema>> {
   return z.unknown().transform((value, context): z.output<Schema> => {
-    const result = schema.safeParse(value);
-    if (!result.success) {
-      for (const issue of result.error.issues) {
-        // Finished issues carry everything a raw issue needs except `input`.
-        context.addIssue({ ...issue, input: value } as z.core.$ZodRawIssue);
-      }
-      return z.NEVER;
-    }
-
-    const output = result.data as Record<string, unknown>;
+    const parsed = parseNested(schema, value, context);
+    if (parsed === z.NEVER) return z.NEVER;
+    const output = parsed as Record<string, unknown>;
     const tag = stringTag(value, key);
     if (tag !== undefined && !knownTags.includes(tag)) {
       const raw = value as Record<string, unknown>;
@@ -204,14 +231,7 @@ export function forbidKeys<Schema extends z.ZodType>(
         return z.NEVER;
       }
     }
-    const result = schema.safeParse(value);
-    if (!result.success) {
-      for (const issue of result.error.issues) {
-        context.addIssue({ ...issue, input: value } as z.core.$ZodRawIssue);
-      }
-      return z.NEVER;
-    }
-    return result.data;
+    return parseNested(schema, value, context);
   }) as unknown as z.ZodType<z.output<Schema>, z.input<Schema>>;
 }
 
@@ -260,14 +280,7 @@ export function untaggedFallback<Schema extends z.ZodType>(
         return z.NEVER;
       }
     }
-    const result = schema.safeParse(value);
-    if (!result.success) {
-      for (const issue of result.error.issues) {
-        context.addIssue({ ...issue, input: value } as z.core.$ZodRawIssue);
-      }
-      return z.NEVER;
-    }
-    return result.data;
+    return parseNested(schema, value, context);
   }) as unknown as z.ZodType<z.output<Schema>, z.input<Schema>>;
 }
 
@@ -338,14 +351,7 @@ export function exactlyOneByRequiredKeys<
       });
       return z.NEVER;
     }
-    const result = options[candidates[0]].safeParse(value);
-    if (!result.success) {
-      for (const issue of result.error.issues) {
-        context.addIssue({ ...issue, input: value } as z.core.$ZodRawIssue);
-      }
-      return z.NEVER;
-    }
-    return result.data as z.output<Options[number]>;
+    return parseNested(options[candidates[0]], value, context);
   }) as unknown as z.ZodType<
     z.output<Options[number]>,
     z.input<Options[number]>
