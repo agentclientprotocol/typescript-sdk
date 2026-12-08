@@ -2,6 +2,7 @@ import {
   RequestError,
   isNotificationMessage,
   isRequestMessage,
+  isResponseMessage,
   isResponseShapedMessage,
   isV2RequestId,
   type AnyMessage,
@@ -31,6 +32,9 @@ import type {
 
 type JsonObject = Record<string, unknown>;
 type AgentProtocol = 1 | 2;
+type RoutingDecision =
+  | { agent: AgentConnector; initialize: AnyRequest }
+  | { reject: { id: JsonRpcId; error: RequestError } | undefined };
 
 const INITIALIZE_METHOD = "initialize";
 const PROTOCOL_V1 = 1;
@@ -46,33 +50,57 @@ const UNKNOWN_IMPLEMENTATION: V2Implementation = {
 };
 
 /**
- * Routes a client connection to a version-specific ACP agent implementation,
- * including the experimental draft ACP v2 API.
+ * Routes each client connection to the ACP agent implementation for the
+ * protocol version the client negotiates, including the experimental draft
+ * ACP v2 API.
  *
- * The router reads messages until a valid `initialize` request arrives.
- * Before that, notifications and responses are ignored, other requests get
- * `-32600`, a JSON array (a JSON-RPC batch, which ACP does not use) gets a
- * single `-32600` with `id: null`, and an `initialize` that fails (malformed
- * params, an unsupported version) gets an error response. None of these
- * close the connection, so the client may send `initialize` again. Endpoints
- * exposing v2 select the highest configured version at or below the requested
- * version. V1-only endpoints retain the legacy fallback to v1. Only initialize
- * params are normalized. Later messages are forwarded unchanged.
+ * Configure one implementation per version with `withV1` and `withV2`, then
+ * use the router wherever you would use a single agent, such as
+ * `router.connect(stream)`.
  *
- * When the requested version is newer than the selected one, initialize params
- * that do not parse under the selected version are dropped instead of
- * rejected. A missing or malformed v2 `info` becomes
- * `{ name: "unknown", version: "unknown" }`, and is omitted when downgrading
- * to v1, where `clientInfo` is optional. Requests for exactly the selected
- * version are validated strictly. On a v2 route, the first `initialize` must
- * have a string or integer ID.
+ * The router waits for the client's `initialize` request and selects the
+ * highest configured version at or below the requested one. A router with
+ * only v1 configured selects v1 for any requested version. While it waits,
+ * the router ignores notifications and responses, and answers anything else
+ * with an error. The connection stays open, so the client can send
+ * `initialize` again:
  *
- * The selected implementation handles any repeated `initialize`; the router
- * never re-routes a connection. A v2 implementation accepts a repeat that
- * requests v2 or newer before any other request. A repeat that requests a
- * lower version is negotiated like a first `initialize` against v2 alone, so
- * it gets `-32022` with `supported: [2]` and the v2 initialization stays in
- * effect. To use v1 after that, the client opens a new connection.
+ * - A request other than `initialize` gets `-32600`.
+ * - A JSON array (a JSON-RPC batch, which ACP does not use) gets a single
+ *   `-32600` with `id: null`.
+ * - An `initialize` with malformed params or an unsupported version gets an
+ *   error response.
+ *
+ * The router rewrites `initialize` params for the selected version and
+ * forwards every other message unchanged. When the client requested a newer
+ * version than the selected one, params the selected version cannot parse
+ * are dropped instead of rejected. A missing or malformed v2 `info` becomes
+ * `{ name: "unknown", version: "unknown" }`, and is left out when downgrading
+ * to v1, where `clientInfo` is optional. When the client requested exactly
+ * the selected version, the params are validated strictly. On v2,
+ * `initialize` must have a string or integer ID.
+ *
+ * The client may also repeat `initialize`, waiting for each response, until
+ * it sends some other request after an `initialize` succeeds. The router
+ * handles each repeat like the first, across all configured versions. This
+ * lets a client fall back to a lower version when it does not support the
+ * one selected. For example, a client that supports v1 and v3 requests v3,
+ * gets v2, and then requests v1.
+ *
+ * - When a repeat selects the version in use, the same implementation
+ *   handles it.
+ * - When it selects the other version, the router connects to that
+ *   implementation. If that implementation accepts the repeat, the router
+ *   closes the previous connection. If it rejects the repeat, the previous
+ *   connection and its initialization stay in effect.
+ * - When the router rejects a repeat itself, for example because no
+ *   configured implementation supports the requested version, the previous
+ *   initialization also stays in effect.
+ *
+ * A repeat sent before the previous `initialize` was answered goes unchanged
+ * to the implementation handling that one. Once repeats are no longer
+ * allowed, every message, including `initialize`, goes unchanged to the
+ * implementation in use.
  *
  * @experimental
  */
@@ -101,102 +129,32 @@ export class AgentProtocolRouter implements AgentConnector {
    *
    * The returned `closed` always resolves once the routed connection ends,
    * including when the client leaves before `initialize` or routing fails.
+   * When a repeated `initialize` moves the connection to the other
+   * implementation, closing the previous one does not resolve `closed`.
+   *
+   * With `deferConnectHandlers`, implementation connect handlers wait until
+   * `startConnectHandlers()` is called. After that, an implementation the
+   * router connects to for a repeated `initialize` starts its handlers right
+   * away.
    */
   connect(
     stream: Stream,
     options: AgentConnectOptions = {},
   ): AgentConnectionLifecycle & { readonly closed: Promise<void> } {
-    const lifecycle = new RoutedAgentConnection(
+    return new RoutedAgentConnection(
+      stream,
       options.deferConnectHandlers !== true,
+      (message) => this.routeInitialize(message),
     );
-    void this.route(stream, lifecycle).catch(async (error: unknown) => {
-      try {
-        await abortWritable(stream.writable, error);
-      } catch {
-        // The routing failure already owns shutdown. An output abort failure
-        // must not keep the connection lifecycle open or escape unobserved.
-      } finally {
-        lifecycle.finish();
-      }
-    });
-    return lifecycle;
-  }
-
-  private async route(
-    stream: Stream,
-    lifecycle: RoutedAgentConnection,
-  ): Promise<void> {
-    const reader = stream.readable.getReader();
-    for (;;) {
-      let next: ReadableStreamReadResult<AnyMessage>;
-      try {
-        next = await reader.read();
-      } catch (error) {
-        reader.releaseLock();
-        throw error;
-      }
-
-      if (next.done) {
-        reader.releaseLock();
-        await closeWritable(stream.writable);
-        lifecycle.finish();
-        return;
-      }
-
-      const routed = this.routeInitialize(next.value);
-      if ("reject" in routed) {
-        // A message that does not start the connection leaves it
-        // uninitialized: the client may send `initialize` again.
-        if (routed.reject) {
-          await writeMessage(stream.writable, {
-            jsonrpc: "2.0",
-            id: routed.reject.id,
-            error: errorResponse(routed.reject.error),
-          });
-        }
-        continue;
-      }
-
-      const { selected, initialize } = routed;
-      const routedStream: Stream = {
-        readable: routedReadable(reader, initialize, lifecycle),
-        writable: stream.writable,
-      };
-      const agent = selected === PROTOCOL_V2 ? this.v2 : this.v1;
-      if (!agent) {
-        throw new Error(
-          "selected ACP protocol implementation is not configured",
-        );
-      }
-
-      try {
-        const connection = agent.connect(routedStream, {
-          deferConnectHandlers: true,
-        });
-        lifecycle.attach(connection);
-      } catch (error) {
-        try {
-          await reader.cancel(error);
-        } catch {
-          // Preserve the connector failure as the routing error.
-        } finally {
-          reader.releaseLock();
-        }
-        throw error;
-      }
-      return;
-    }
   }
 
   /**
-   * Decides how to handle a message received before initialization: route a
-   * valid `initialize`, ignore notifications and responses, or reject it.
+   * Decides what to do with a message that arrives before the first
+   * `initialize` is routed, or with a repeated `initialize`. A valid
+   * `initialize` goes to an implementation, notifications and responses are
+   * ignored, and anything else is rejected.
    */
-  private routeInitialize(
-    message: unknown,
-  ):
-    | { selected: AgentProtocol; initialize: AnyRequest }
-    | { reject: { id: JsonRpcId; error: RequestError } | undefined } {
+  private routeInitialize(message: unknown): RoutingDecision {
     if (Array.isArray(message)) {
       // ACP does not use JSON-RPC batches on any version.
       return {
@@ -274,7 +232,9 @@ export class AgentProtocolRouter implements AgentConnector {
         requested,
         selected,
       );
-      return { selected, initialize: { ...message, params } };
+      // `selectProtocol` only returns a configured version.
+      const agent = selected === PROTOCOL_V2 ? this.v2! : this.v1!;
+      return { agent, initialize: { ...message, params } };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       return {
@@ -311,136 +271,250 @@ export function agentProtocolRouter(): AgentProtocolRouter {
   return new AgentProtocolRouter();
 }
 
+/** A connection the router opened to one implementation. */
+type Route = {
+  readonly agent: AgentConnector;
+  /** Writes client messages to the implementation. */
+  readonly input: WritableStreamDefaultWriter<AnyMessage>;
+  connection?: AgentConnectionLifecycle;
+  /**
+   * Whether the router has stopped using this route. Its input is closed and
+   * its output is dropped.
+   */
+  retired: boolean;
+};
+
+/**
+ * Routes the messages of one client connection.
+ *
+ * Messages go to the active route. While a repeated `initialize` for the
+ * other version is pending, they go to the candidate route handling it, and
+ * the active route stays open in case the candidate fails.
+ */
 class RoutedAgentConnection implements AgentConnectionLifecycle {
   readonly closed: Promise<void>;
 
-  private resolveClosed: () => void = () => {};
-  private isFinished = false;
-  private startRequested: boolean;
-  private connectHandlersStarted = false;
-  private selected?: AgentConnectionLifecycle;
+  /** Resolves `closed`. */
+  private finish: () => void = () => {};
+  private readonly reader: ReadableStreamDefaultReader<AnyMessage>;
+  private readonly writer: WritableStreamDefaultWriter<AnyMessage>;
+  private active?: Route;
+  private candidate?: Route;
+  /** The forwarded `initialize` whose response the client is waiting for. */
+  private pending?: { readonly route: Route; readonly id: JsonRpcId };
+  /** Whether an `initialize` has succeeded. */
+  private initialized = false;
+  /**
+   * Whether the client sent a request other than `initialize` after one
+   * succeeded, which ends repeats.
+   */
+  private otherRequestSeen = false;
 
-  constructor(startConnectHandlers: boolean) {
-    this.startRequested = startConnectHandlers;
+  constructor(
+    stream: Stream,
+    private startRequested: boolean,
+    private readonly routeInitialize: (message: unknown) => RoutingDecision,
+  ) {
     this.closed = new Promise((resolve) => {
-      this.resolveClosed = resolve;
+      this.finish = resolve;
     });
+    this.reader = stream.readable.getReader();
+    this.writer = stream.writable.getWriter();
+    void this.run();
   }
 
   startConnectHandlers(): void {
+    if (this.startRequested) {
+      return;
+    }
     this.startRequested = true;
-    this.maybeStartConnectHandlers();
-  }
-
-  attach(connection: unknown): void {
-    this.selected = asAgentConnectionLifecycle(connection);
-    this.maybeStartConnectHandlers();
-
-    if (this.selected?.closed) {
-      void this.selected.closed.then(
-        () => this.finish(),
-        () => this.finish(),
-      );
+    for (const route of [this.active, this.candidate]) {
+      route?.connection?.startConnectHandlers?.();
     }
   }
 
-  finish(): void {
-    if (this.isFinished) {
-      return;
+  private async run(): Promise<void> {
+    try {
+      for (;;) {
+        let next: ReadableStreamReadResult<AnyMessage>;
+        try {
+          next = await this.reader.read();
+        } catch (error) {
+          if (!this.active) {
+            throw error;
+          }
+          this.endInputs(error);
+          return;
+        }
+
+        if (next.done) {
+          if (this.active) {
+            this.endInputs();
+          } else {
+            await this.writer.close();
+          }
+          return;
+        }
+
+        await this.receive(next.value);
+      }
+    } catch (error) {
+      this.endInputs(error);
+      await this.reader.cancel(error).catch(() => {});
+      // The connection is already failing, so a failed abort is ignored.
+      await this.writer.abort(error).catch(() => {});
+    } finally {
+      this.finish();
+      this.reader.releaseLock();
     }
-    this.isFinished = true;
-    this.resolveClosed();
   }
 
-  private maybeStartConnectHandlers(): void {
-    if (
-      !this.startRequested ||
-      this.connectHandlersStarted ||
-      !this.selected?.startConnectHandlers
-    ) {
-      return;
-    }
-    this.connectHandlersStarted = true;
-    this.selected.startConnectHandlers();
-  }
-}
-
-function asAgentConnectionLifecycle(
-  value: unknown,
-): AgentConnectionLifecycle | undefined {
-  if (typeof value !== "object" || value === null) {
-    return undefined;
-  }
-
-  const lifecycle = value as AgentConnectionLifecycle;
-  if (
-    lifecycle.closed === undefined &&
-    lifecycle.startConnectHandlers === undefined
-  ) {
-    return undefined;
-  }
-  return lifecycle;
-}
-
-function routedReadable(
-  source: ReadableStreamDefaultReader<AnyMessage>,
-  initialize: AnyMessage,
-  lifecycle: RoutedAgentConnection,
-): ReadableStream<AnyMessage> {
-  let next: AnyMessage | undefined = initialize;
-  let released = false;
-
-  const release = () => {
-    if (released) {
-      return;
-    }
-    released = true;
-    source.releaseLock();
-  };
-
-  return new ReadableStream<AnyMessage>({
-    async pull(controller) {
-      if (next !== undefined) {
-        controller.enqueue(next);
-        next = undefined;
+  private async receive(message: AnyMessage): Promise<void> {
+    let route = this.candidate ?? this.active;
+    if (!route || this.shouldNegotiate(message)) {
+      const routed = this.routeInitialize(message);
+      if ("reject" in routed) {
+        // A message that does not initialize the connection leaves it as it
+        // was: the client may send `initialize` again.
+        if (routed.reject) {
+          await this.writer.write({
+            jsonrpc: "2.0",
+            id: routed.reject.id,
+            error: errorResponse(routed.reject.error),
+          });
+        }
         return;
       }
 
-      try {
-        const result = await source.read();
-        if (result.done) {
-          release();
-          controller.close();
-          lifecycle.finish();
-          return;
+      message = routed.initialize;
+      if (this.active?.agent === routed.agent) {
+        route = this.active;
+      } else {
+        route = this.openRoute(routed.agent);
+        if (this.active) {
+          this.candidate = route;
+        } else {
+          this.active = route;
         }
-        controller.enqueue(result.value);
-      } catch (error) {
-        release();
-        controller.error(error);
-        lifecycle.finish();
       }
-    },
-    async cancel(reason) {
-      try {
-        await source.cancel(reason);
-      } finally {
-        release();
-        lifecycle.finish();
-      }
-    },
-  });
-}
+      this.pending = { route, id: routed.initialize.id };
+    }
+    // The write resolves once the implementation reads the message, so the
+    // router never reads the client faster than the implementation does.
+    await route.input.write(message).catch(() => {});
+  }
 
-async function writeMessage(
-  writable: WritableStream<AnyMessage>,
-  message: AnyMessage,
-): Promise<void> {
-  const writer = writable.getWriter();
-  try {
-    await writer.write(message);
-  } finally {
-    writer.releaseLock();
+  /**
+   * Returns whether the router should negotiate `message` as a repeated
+   * `initialize` instead of forwarding it. Also records a request that ends
+   * repeats.
+   */
+  private shouldNegotiate(message: AnyMessage): boolean {
+    if (this.otherRequestSeen || !isRequestMessage(message)) {
+      return false;
+    }
+    if (message.method !== INITIALIZE_METHOD) {
+      // Requests sent before an `initialize` succeeded do not count.
+      this.otherRequestSeen = this.initialized;
+      return false;
+    }
+    // A repeat sent before the previous response goes to the implementation
+    // handling the previous `initialize`.
+    return this.pending === undefined;
+  }
+
+  /** Connects `agent` with its own input and output. */
+  private openRoute(agent: AgentConnector): Route {
+    const inbound = new TransformStream<AnyMessage, AnyMessage>();
+    const route: Route = {
+      agent,
+      input: inbound.writable.getWriter(),
+      retired: false,
+    };
+    // An implementation cancels its input when it closes, which ends the
+    // client connection.
+    void route.input.closed.catch((reason: unknown) => {
+      if (!route.retired) {
+        this.endInputs();
+        void this.reader.cancel(reason).catch(() => {});
+        this.finish();
+      }
+    });
+
+    const output = new WritableStream<AnyMessage>({
+      write: (message) => {
+        if (!route.retired) {
+          this.trackInitializeResponse(route, message);
+          return this.writer.write(message);
+        }
+      },
+      close: () => (route.retired ? undefined : this.writer.close()),
+      abort: (reason) =>
+        route.retired ? undefined : this.writer.abort(reason),
+    });
+    const connection = agent.connect(
+      { readable: inbound.readable, writable: output },
+      { deferConnectHandlers: true },
+    ) as AgentConnectionLifecycle | undefined;
+    route.connection = connection;
+    if (this.startRequested) {
+      connection?.startConnectHandlers?.();
+    }
+    const onClosed = () => {
+      if (!route.retired) {
+        this.finish();
+      }
+    };
+    void connection?.closed?.then(onClosed, onClosed);
+    return route;
+  }
+
+  /**
+   * Applies the result of the pending `initialize` when the implementation
+   * sends its response. This runs before the client receives the response,
+   * so the client's next message is routed with the result in effect.
+   */
+  private trackInitializeResponse(route: Route, message: AnyMessage): void {
+    const pending = this.pending;
+    if (
+      pending?.route !== route ||
+      !isResponseMessage(message) ||
+      message.id !== pending.id
+    ) {
+      return;
+    }
+
+    this.pending = undefined;
+    const succeeded = "result" in message;
+    this.initialized ||= succeeded;
+    if (route !== this.candidate) {
+      return;
+    }
+
+    this.candidate = undefined;
+    if (succeeded) {
+      this.retire(this.active!);
+      this.active = route;
+    } else {
+      this.retire(route);
+    }
+  }
+
+  /** Stops using `route` and closes its input. */
+  private retire(route: Route): void {
+    route.retired = true;
+    void route.input.close().catch(() => {});
+  }
+
+  /** Closes the input of each route in use, or errors it with `error`. */
+  private endInputs(error?: unknown): void {
+    for (const route of [this.active, this.candidate]) {
+      if (route) {
+        const ended =
+          error === undefined ? route.input.close() : route.input.abort(error);
+        void ended.catch(() => {});
+      }
+    }
   }
 }
 
@@ -456,30 +530,6 @@ function invalidProtocolVersion(): RequestError {
   return RequestError.invalidParams(
     "initialize.protocolVersion must be a valid ACP protocol version",
   );
-}
-
-async function closeWritable(writable: WritableStream<AnyMessage>) {
-  const writer = writable.getWriter();
-  try {
-    await writer.close();
-  } finally {
-    writer.releaseLock();
-  }
-}
-
-async function abortWritable(
-  writable: WritableStream<AnyMessage>,
-  reason: unknown,
-) {
-  if (writable.locked) {
-    return;
-  }
-  const writer = writable.getWriter();
-  try {
-    await writer.abort(reason);
-  } finally {
-    writer.releaseLock();
-  }
 }
 
 function isProtocolVersion(value: unknown): value is number {
