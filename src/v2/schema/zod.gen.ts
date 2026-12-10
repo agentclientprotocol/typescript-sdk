@@ -1290,6 +1290,20 @@ export const zSessionSystemPromptCapabilities = z.object({
 });
 
 /**
+ * Capabilities for the `session/set_title` method.
+ *
+ * Supplying `{}` means Clients can set session titles.
+ *
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v2/session-titles#checking-support)
+ */
+export const zSessionTitleCapabilities = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Session capabilities supported by the Agent.
  *
  * Supplying `{}` means the Agent supports the baseline session methods:
@@ -1314,6 +1328,7 @@ export const zSessionCapabilities = z.object({
     zSessionSystemPromptCapabilities.nullish(),
     () => undefined,
   ),
+  title: defaultOnError(zSessionTitleCapabilities.nullish(), () => undefined),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -1843,6 +1858,19 @@ export const zDeleteSessionResponse = z.object({
 });
 
 /**
+ * Response from setting the title of a session.
+ *
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v2/session-titles#setting-a-title)
+ */
+export const zSetSessionTitleResponse = z.object({
+  title: z.string(),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Response from resuming an existing session.
  *
  * The Agent MUST send a current `state_update` after any requested history
@@ -2034,6 +2062,7 @@ export const zAgentResponse = z.union([
       zNewSessionResponse,
       zListSessionsResponse,
       zDeleteSessionResponse,
+      zSetSessionTitleResponse,
       zResumeSessionResponse,
       zCloseSessionResponse,
       zCancelToolCallResponse,
@@ -2754,10 +2783,14 @@ export const zCost = z.object({
 
 /**
  * Context window and cost update for a session.
+ *
+ * Omitted fields leave the last reported values unchanged. `null` clears the
+ * corresponding value. A concrete `_meta` object patches the stored metadata by
+ * top-level key.
  */
 export const zUsageUpdate = z.object({
-  used: wideInt().gte(0),
-  size: wideInt().gte(0),
+  used: wideInt().gte(0).nullish(),
+  size: wideInt().gte(0).nullish(),
   cost: defaultOnError(zCost.nullish(), () => undefined),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
@@ -3566,6 +3599,28 @@ export const zDeleteSessionRequest = z.object({
 });
 
 /**
+ * Request parameters for setting the title of a session.
+ *
+ * Only available if the Agent supports the `session.title` capability.
+ *
+ * The session does not need to be active on the connection, so Clients can rename sessions
+ * they found through `session/list`. A session that does not exist gets `-32002`.
+ *
+ * The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
+ * replace the title with one it generates.
+ *
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v2/session-titles#setting-a-title)
+ */
+export const zSetSessionTitleRequest = z.object({
+  sessionId: zSessionId,
+  title: z.string(),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Inclusive replay cursor requesting replay from the start of retained conversation history.
  */
 export const zReplayFromStart = z.object({
@@ -3794,6 +3849,7 @@ export const zClientRequest = z.object({
       zNewSessionRequest,
       zListSessionsRequest,
       zDeleteSessionRequest,
+      zSetSessionTitleRequest,
       zResumeSessionRequest,
       zCloseSessionRequest,
       zCancelToolCallRequest,

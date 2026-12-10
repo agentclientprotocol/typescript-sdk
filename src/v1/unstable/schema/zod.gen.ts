@@ -1211,16 +1211,11 @@ export const zSessionOptionsCapabilities = z.object({
 });
 
 /**
- * **UNSTABLE**
+ * Capabilities for the `session/set_title` method.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * Supplying `{}` means Clients can set session titles.
  *
- * Capabilities for Client-set session titles.
- *
- * Supplying `{}` means the agent supports `session/set_title`. Agents report titles
- * through `session/list` and `session_info_update` without this capability.
- *
- * @experimental
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/draft/session-titles#checking-support)
  */
 export const zSessionTitleCapabilities = z.object({
   _meta: defaultOnError(
@@ -2194,8 +2189,8 @@ export const zSessionStatusResponse = z.object({
  * The result is a snapshot. The options a session actually starts with are the ones in
  * the session setup response.
  *
- * Agents only return `type: "boolean"` options when the Client advertises
- * `sessionCapabilities.configOptions.boolean`.
+ * Agents MUST NOT return `type: "boolean"` options unless the Client advertised
+ * `clientCapabilities.session.configOptions.boolean`.
  *
  * @experimental
  */
@@ -2212,13 +2207,9 @@ export const zSessionOptionsResponse = z.object({
 });
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Response from setting the title of a session.
  *
- * @experimental
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/draft/session-titles#setting-a-title)
  */
 export const zSetSessionTitleResponse = z.object({
   title: z.string(),
@@ -2355,6 +2346,7 @@ export const zErrorCode = z.union([
   z.literal(-32000),
   z.literal(-32002),
   z.literal(-32003),
+  z.literal(-32004),
   z
     .int()
     .min(-2147483648, {
@@ -4125,8 +4117,8 @@ export const zSystemPrompt = z.object({
  * `session/set_config_option`, an unknown `configId`, a `type` that does not match the
  * option, or a value that is not allowed is ignored instead of rejected.
  *
- * Clients only send `type: "boolean"` entries when they advertise
- * `sessionCapabilities.configOptions.boolean`.
+ * Clients MUST NOT send `type: "boolean"` entries unless they advertised
+ * `clientCapabilities.session.configOptions.boolean`.
  *
  * @experimental
  */
@@ -4386,21 +4378,17 @@ export const zSessionOptionsRequest = z.object({
 });
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Request parameters for setting the title of a session.
  *
  * Only available if the Agent supports the `sessionCapabilities.title` capability.
  *
- * The session does not need to be active on the connection. Any session the Agent would
- * return from `session/list` can be retitled. A session that does not exist gets `-32002`.
+ * The session does not need to be active on the connection, so Clients can rename sessions
+ * they found through `session/list`. A session that does not exist gets `-32002`.
  *
- * The Agent responds only after it has stored the title. After a successful response, the
- * Agent SHOULD NOT replace the title with one it generates automatically.
+ * The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
+ * replace the title with one it generates.
  *
- * @experimental
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/draft/session-titles#setting-a-title)
  */
 export const zSetSessionTitleRequest = z.object({
   sessionId: zSessionId,

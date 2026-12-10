@@ -7100,6 +7100,31 @@ describe("schema v1.36.0: stable auth status and speed, unstable quota", () => {
   });
 });
 
+describe("schema v1.37.0: stable session titles", () => {
+  it("serves session/set_title through the stable entrypoint", async () => {
+    await stableSdk.client().connectWith(
+      stableSdk
+        .agent()
+        .onRequest(stableSdk.methods.agent.session.setTitle, ({ params }) => ({
+          title: params.title,
+        })),
+      async (agent) => {
+        await expect(
+          agent.request(stableSdk.methods.agent.session.setTitle, {
+            sessionId: "s1",
+            title: "Fix login",
+          }),
+        ).resolves.toEqual({ title: "Fix login" });
+      },
+    );
+    expect(
+      stableZod.zAgentCapabilities.parse({
+        sessionCapabilities: { title: {} },
+      }),
+    ).toMatchObject({ sessionCapabilities: { title: {} } });
+  });
+});
+
 describe("v1 dispatch order", () => {
   const sessionId = "session-1";
   const chunkUpdate: AnyMessage = {

@@ -1069,6 +1069,20 @@ export const zSessionSystemPromptCapabilities = z.object({
 });
 
 /**
+ * Capabilities for the `session/set_title` method.
+ *
+ * Supplying `{}` means Clients can set session titles.
+ *
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/session-titles#checking-support)
+ */
+export const zSessionTitleCapabilities = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Capabilities for the `session/resume` method.
  *
  * Supplying `{}` means the agent supports resuming sessions.
@@ -1114,6 +1128,7 @@ export const zSessionCapabilities = z.object({
     zSessionSystemPromptCapabilities.nullish(),
     () => undefined,
   ),
+  title: defaultOnError(zSessionTitleCapabilities.nullish(), () => undefined),
   resume: defaultOnError(zSessionResumeCapabilities.nullish(), () => undefined),
   close: defaultOnError(zSessionCloseCapabilities.nullish(), () => undefined),
   _meta: defaultOnError(
@@ -1618,6 +1633,19 @@ export const zDeleteSessionResponse = z.object({
 });
 
 /**
+ * Response from setting the title of a session.
+ *
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
+ */
+export const zSetSessionTitleResponse = z.object({
+  title: z.string(),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Response from resuming an existing session.
  */
 export const zResumeSessionResponse = z.object({
@@ -1756,6 +1784,7 @@ export const zAgentResponse = z.union([
       zLoadSessionResponse,
       zListSessionsResponse,
       zDeleteSessionResponse,
+      zSetSessionTitleResponse,
       zResumeSessionResponse,
       zCloseSessionResponse,
       zSetSessionModeResponse,
@@ -3017,6 +3046,28 @@ export const zDeleteSessionRequest = z.object({
 });
 
 /**
+ * Request parameters for setting the title of a session.
+ *
+ * Only available if the Agent supports the `sessionCapabilities.title` capability.
+ *
+ * The session does not need to be active on the connection, so Clients can rename sessions
+ * they found through `session/list`. A session that does not exist gets `-32002`.
+ *
+ * The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
+ * replace the title with one it generates.
+ *
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
+ */
+export const zSetSessionTitleRequest = z.object({
+  sessionId: zSessionId,
+  title: z.string(),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Request parameters for resuming an existing session.
  *
  * Resumes an existing session without returning previous messages (unlike `session/load`).
@@ -3127,6 +3178,7 @@ export const zClientRequest = z.object({
       zLoadSessionRequest,
       zListSessionsRequest,
       zDeleteSessionRequest,
+      zSetSessionTitleRequest,
       zResumeSessionRequest,
       zCloseSessionRequest,
       zSetSessionModeRequest,

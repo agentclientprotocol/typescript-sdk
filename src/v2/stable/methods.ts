@@ -21,6 +21,7 @@ export const methods = {
       new: schema.AGENT_METHODS.session_new,
       list: schema.AGENT_METHODS.session_list,
       delete: schema.AGENT_METHODS.session_delete,
+      setTitle: schema.AGENT_METHODS.session_set_title,
       resume: schema.AGENT_METHODS.session_resume,
       close: schema.AGENT_METHODS.session_close,
       setConfigOption: schema.AGENT_METHODS.session_set_config_option,

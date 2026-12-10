@@ -793,14 +793,17 @@ describe("experimental v2 app API", () => {
         options: [{ value: "fast", name: "Fast", title: "Fast model" }],
       };
       // @ts-expect-error a known variant missing a required field
-      const usage: SessionUpdate = { sessionUpdate: "usage_update", used: 1 };
+      const toolCall: SessionUpdate = {
+        sessionUpdate: "tool_call_update",
+        title: "Read file",
+      };
       // @ts-expect-error a misnamed field in a nested known block
       const chunk: SessionUpdate = {
         sessionUpdate: "agent_message_chunk",
         messageId: "m",
         content: { type: "text", txt: "hello" },
       };
-      expect([option, usage, chunk]).toHaveLength(3);
+      expect([option, toolCall, chunk]).toHaveLength(3);
     });
 
     it("accept custom variants only under a `_`-prefixed tag", () => {
@@ -5339,6 +5342,36 @@ describe("schema v2.0.0-beta.5: stable auth status and speed, unstable quota", (
     expect(
       stableZod.zAgentCapabilities.parse({ quota: {} }),
     ).not.toHaveProperty("quota");
+  });
+});
+
+describe("schema v2.0.0-beta.6: stable session titles", () => {
+  it("serves session/set_title through the stable entrypoint", async () => {
+    const agent = stableSdk
+      .agent()
+      .onRequest(stableSdk.methods.agent.initialize, () => ({
+        protocolVersion: stableSdk.PROTOCOL_VERSION,
+        info: agentInfo,
+        capabilities: { session: { title: {} } },
+      }))
+      .onRequest(stableSdk.methods.agent.session.setTitle, ({ params }) => ({
+        title: params.title,
+      }));
+    await stableSdk.client().connectWith(agent, async (agentContext) => {
+      const initialized = await agentContext.request(
+        stableSdk.methods.agent.initialize,
+        { protocolVersion: stableSdk.PROTOCOL_VERSION, info: clientInfo },
+      );
+      expect(initialized.capabilities).toMatchObject({
+        session: { title: {} },
+      });
+      await expect(
+        agentContext.request(stableSdk.methods.agent.session.setTitle, {
+          sessionId: "s1",
+          title: "Fix login",
+        }),
+      ).resolves.toEqual({ title: "Fix login" });
+    });
   });
 });
 

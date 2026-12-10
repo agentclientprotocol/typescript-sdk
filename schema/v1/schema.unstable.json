@@ -2928,7 +2928,7 @@
           "x-deserialize-default-on-error": true
         },
         "title": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nWhether the agent supports `session/set_title`.\n\nAgents report titles through `session/list` and `session_info_update` without this\ncapability. It only advertises that Clients can set titles.\n\nOptional. Omitted or `null` both mean the agent does not advertise support.\nSupplying `{}` means the agent supports setting session titles.",
+          "description": "Whether the Agent supports `session/set_title`.\n\nOptional. Omitted or `null` both mean the Agent does not advertise support.\nSupplying `{}` means Clients can set session titles.\n\nAgents report titles through `session/list` and `session_info_update` whether or not\nthey advertise this capability.",
           "anyOf": [
             {
               "$ref": "#/$defs/SessionTitleCapabilities"
@@ -3116,7 +3116,7 @@
       }
     },
     "SessionTitleCapabilities": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nCapabilities for Client-set session titles.\n\nSupplying `{}` means the agent supports `session/set_title`. Agents report titles\nthrough `session/list` and `session_info_update` without this capability.",
+      "description": "Capabilities for the `session/set_title` method.\n\nSupplying `{}` means Clients can set session titles.\n\nSee protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/draft/session-titles#checking-support)",
       "type": "object",
       "properties": {
         "_meta": {
@@ -4470,7 +4470,7 @@
       ]
     },
     "SessionOptionsResponse": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nResponse from `session/options`.\n\nThe result is a snapshot. The options a session actually starts with are the ones in\nthe session setup response.\n\nAgents only return `type: \"boolean\"` options when the Client advertises\n`sessionCapabilities.configOptions.boolean`.",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nResponse from `session/options`.\n\nThe result is a snapshot. The options a session actually starts with are the ones in\nthe session setup response.\n\nAgents MUST NOT return `type: \"boolean\"` options unless the Client advertised\n`clientCapabilities.session.configOptions.boolean`.",
       "type": "object",
       "properties": {
         "modes": {
@@ -4505,11 +4505,11 @@
       "x-method": "session/options"
     },
     "SetSessionTitleResponse": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nResponse from setting the title of a session.",
+      "description": "Response from setting the title of a session.\n\nSee protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/draft/session-titles#setting-a-title)",
       "type": "object",
       "properties": {
         "title": {
-          "description": "The title the Agent stored.\n\nThis differs from the requested title if the Agent normalized it. Clients SHOULD\ndisplay this value rather than the one they sent.",
+          "description": "The title the Agent stored.\n\nIt differs from the requested title if the Agent normalized it. Clients SHOULD\ndisplay this value rather than the one they sent.",
           "type": "string"
         },
         "_meta": {
@@ -4818,6 +4818,13 @@
           "type": "integer",
           "format": "int32",
           "const": -32003
+        },
+        {
+          "title": "Overloaded",
+          "description": "**Overloaded**: The receiver cannot handle the request now because it, or a service it depends on,\nis at capacity. A later attempt can succeed.\n\n**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.",
+          "type": "integer",
+          "format": "int32",
+          "const": -32004
         },
         {
           "title": "Other",
@@ -7244,7 +7251,7 @@
                 },
                 {
                   "title": "SetSessionTitleRequest",
-                  "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nSets the title of a session.\n\nThis method is only available if the agent advertises the `sessionCapabilities.title` capability.\n\nThe session does not need to be active on the connection. The agent stores the\ntitle and returns the stored title, which may be normalized.",
+                  "description": "Sets the title of a session.\n\nThis method is only available if the Agent advertises the `sessionCapabilities.title` capability.\n\nThe session does not need to be active on the connection. The Agent stores the title\nand returns the title it stored, which can differ from the requested one.",
                   "allOf": [
                     {
                       "$ref": "#/$defs/SetSessionTitleRequest"
@@ -7971,7 +7978,7 @@
           ]
         },
         "configOptions": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the session's config options.\n\nOptional. Omitted and `null` are equivalent to an empty list. Clients MUST only send\nthis when the Agent advertises `sessionCapabilities.options`.\n\nThe Agent applies the entries in list order, as if the Client had called\n`session/set_config_option` for each entry after the session was set up. Malformed\nentries and duplicate `configId` values fail the request with `-32602`. The Agent MUST\nignore an entry whose `configId` is unknown, whose `type` does not match the option,\nor whose value is not allowed when it is applied. The `configOptions` in the response contain the values the session actually\nhas. The Agent SHOULD NOT send `config_option_update` notifications for these entries,\nand SHOULD NOT send other `session/update` notifications caused by applying them\nbefore it responds.",
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the new session's configuration options.\n\nClients MUST send `configOptions` only when the Agent advertises\n`sessionCapabilities.options`. When they include the field, they MUST send an\narray. Omit it or send `[]` to use the Agent's defaults for the new session.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup.\n\nThe Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate\n`configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does\nnot match the option, or the option does not accept the value at that point.\n\nThe response reports the resulting values in `configOptions`. The Agent SHOULD NOT\nsend `config_option_update` notifications for these entries. It SHOULD NOT send\nother `session/update` notifications caused by these entries before it responds.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"
@@ -8241,7 +8248,7 @@
       ]
     },
     "InitialSessionConfigOption": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nAn initial value for a config option, sent on session setup requests.\n\nSame shape as `session/set_config_option` without `sessionId`. Unlike\n`session/set_config_option`, an unknown `configId`, a `type` that does not match the\noption, or a value that is not allowed is ignored instead of rejected.\n\nClients only send `type: \"boolean\"` entries when they advertise\n`sessionCapabilities.configOptions.boolean`.",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nAn initial value for a config option, sent on session setup requests.\n\nSame shape as `session/set_config_option` without `sessionId`. Unlike\n`session/set_config_option`, an unknown `configId`, a `type` that does not match the\noption, or a value that is not allowed is ignored instead of rejected.\n\nClients MUST NOT send `type: \"boolean\"` entries unless they advertised\n`clientCapabilities.session.configOptions.boolean`.",
       "type": "object",
       "properties": {
         "configId": {
@@ -8346,7 +8353,7 @@
           ]
         },
         "configOptions": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the session's config options.\n\nOptional. Omitted and `null` are equivalent to an empty list. Clients MUST only send\nthis when the Agent advertises `sessionCapabilities.options`.\n\nThe Agent applies the entries in list order, as if the Client had called\n`session/set_config_option` for each entry after the session was set up. Malformed\nentries and duplicate `configId` values fail the request with `-32602`. The Agent MUST\nignore an entry whose `configId` is unknown, whose `type` does not match the option,\nor whose value is not allowed when it is applied. The `configOptions` in the response contain the values the session actually\nhas. The Agent SHOULD NOT send `config_option_update` notifications for these entries.",
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the loaded session's configuration options.\n\nClients MUST send `configOptions` only when the Agent advertises\n`sessionCapabilities.options`. When they include the field, they MUST send an\narray. Omit it or send `[]` to use the session's restored values.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup.\n\nThe Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate\n`configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does\nnot match the option, or the option does not accept the value at that point.\n\nThe response reports the resulting values in `configOptions`. The Agent SHOULD NOT\nsend `config_option_update` notifications for these entries.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"
@@ -8458,7 +8465,7 @@
           ]
         },
         "cursorId": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nThe session cursor to fork at. The new session's history is the source\nsession's history before the cursor.\n\nOptional. Omitted and `null` are equivalent and fork the whole session.\nClients MUST only send the ID of a cursor that the Agent announced on the\nsource session and that currently advertises `capabilities.fork`. The Agent\nrejects any other ID with `-32602`. It does not fall back to forking the\nwhole session.",
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nThe session cursor to fork at. The new session's history is the source\nsession's history before the cursor.\n\nOptional. Omitted and `null` are equivalent. Without it, the Agent chooses\nthe position to fork at. The Agent MUST NOT reject the request only\nbecause it has no `cursorId`, and SHOULD fork at the latest position it\ncan. Clients SHOULD send it when they hold a cursor that advertises\n`capabilities.fork` for the position they want.\n\nClients MUST only send the ID of a cursor that the Agent announced on the\nsource session and that currently advertises `capabilities.fork`. The Agent\nrejects any other ID with `-32602`.",
           "anyOf": [
             {
               "$ref": "#/$defs/CursorId"
@@ -8500,7 +8507,7 @@
           ]
         },
         "configOptions": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the forked session's config options.\n\nOptional. Omitted and `null` are equivalent to an empty list. Clients MUST only send\nthis when the Agent advertises `sessionCapabilities.options`.\n\nThe Agent applies the entries in list order on top of the configuration the fork\nstarts with, as if the Client had called `session/set_config_option` for each entry\nafter the session was set up. Malformed entries and duplicate `configId` values fail\nthe request with `-32602`. The Agent MUST ignore an entry whose `configId` is unknown,\nwhose `type` does not match the option, or whose value is not allowed when it is\napplied. The `configOptions` in the response contain the values the session actually\nhas. The Agent SHOULD NOT send `config_option_update` notifications for these entries,\nand SHOULD NOT send other `session/update` notifications caused by applying them\nbefore it responds.",
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the forked session's configuration options.\n\nClients MUST send `configOptions` only when the Agent advertises\n`sessionCapabilities.options`. When they include the field, they MUST send an\narray. Omit it or send `[]` to use the configuration the fork would otherwise start\nwith.\n\nThe Agent applies the entries in order to the fork's starting configuration, as if\nthe Client had called `session/set_config_option` once per entry after setup.\n\nThe Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate\n`configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does\nnot match the option, or the option does not accept the value at that point.\n\nThe response reports the resulting values in `configOptions`. The Agent SHOULD NOT\nsend `config_option_update` notifications for these entries. It SHOULD NOT send\nother `session/update` notifications caused by these entries before it responds.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"
@@ -8596,7 +8603,7 @@
           "type": "string"
         },
         "additionalDirectories": {
-          "description": "Additional workspace roots to resolve options for. Each path MUST be absolute.\n\nOptional. Omitted and `null` are equivalent to an empty list.",
+          "description": "Workspace roots the Agent uses alongside `cwd` to determine session options.\n\nIf a Client includes `additionalDirectories`, it MUST send an array of absolute\npaths. Omit the field or send `[]` to use `cwd` as the only workspace root.",
           "type": "array",
           "items": {
             "type": "string"
@@ -8626,11 +8633,11 @@
       "x-method": "session/options"
     },
     "SetSessionTitleRequest": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nRequest parameters for setting the title of a session.\n\nOnly available if the Agent supports the `sessionCapabilities.title` capability.\n\nThe session does not need to be active on the connection. Any session the Agent would\nreturn from `session/list` can be retitled. A session that does not exist gets `-32002`.\n\nThe Agent responds only after it has stored the title. After a successful response, the\nAgent SHOULD NOT replace the title with one it generates automatically.",
+      "description": "Request parameters for setting the title of a session.\n\nOnly available if the Agent supports the `sessionCapabilities.title` capability.\n\nThe session does not need to be active on the connection, so Clients can rename sessions\nthey found through `session/list`. A session that does not exist gets `-32002`.\n\nThe Agent responds once it has stored the title. After that, the Agent SHOULD NOT\nreplace the title with one it generates.\n\nSee protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/draft/session-titles#setting-a-title)",
       "type": "object",
       "properties": {
         "sessionId": {
-          "description": "The ID of the session to retitle.",
+          "description": "The ID of the session to rename.",
           "allOf": [
             {
               "$ref": "#/$defs/SessionId"
@@ -8638,7 +8645,7 @@
           ]
         },
         "title": {
-          "description": "The new title for the session.\n\nRequired and non-null. Omission and explicit `null` are both invalid. The Agent MAY\nnormalize the title before storing it, for example by trimming whitespace or\ntruncating it. The Agent rejects a title that fails its validation, including one\nthat is empty after normalization, with `-32602`.",
+          "description": "The new title for the session.\n\nRequired and non-null. The Agent MAY normalize the title before storing it, for\nexample by trimming whitespace or truncating it. A title the Agent doesn't accept,\nincluding one that is empty after normalization, gets `-32602`.",
           "type": "string"
         },
         "_meta": {
@@ -8696,7 +8703,7 @@
           ]
         },
         "configOptions": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the session's config options.\n\nOptional. Omitted and `null` are equivalent to an empty list. Clients MUST only send\nthis when the Agent advertises `sessionCapabilities.options`.\n\nThe Agent applies the entries in list order, as if the Client had called\n`session/set_config_option` for each entry after the session was set up. Malformed\nentries and duplicate `configId` values fail the request with `-32602`. The Agent MUST\nignore an entry whose `configId` is unknown, whose `type` does not match the option,\nor whose value is not allowed when it is applied. The `configOptions` in the response contain the values the session actually\nhas. The Agent SHOULD NOT send `config_option_update` notifications for these entries.",
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the resumed session's configuration options.\n\nClients MUST send `configOptions` only when the Agent advertises\n`sessionCapabilities.options`. When they include the field, they MUST send an\narray. Omit it or send `[]` to use the session's restored values.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup.\n\nThe Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate\n`configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does\nnot match the option, or the option does not accept the value at that point.\n\nThe response reports the resulting values in `configOptions`. The Agent SHOULD NOT\nsend `config_option_update` notifications for these entries.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"

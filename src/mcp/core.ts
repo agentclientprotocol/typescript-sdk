@@ -31,7 +31,11 @@ export const MCP_META_CLIENT_CAPABILITIES =
 export const MCP_META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
 
 /**
- * Outer ACP error codes reserved for failures of the MCP-over-ACP binding.
+ * The error codes that an `mcp/message` request can fail with.
+ *
+ * These are ACP error codes. The MCP-over-ACP binding has none of its own, so
+ * each code keeps its usual ACP meaning. The comments below say what the code
+ * means for `mcp/message`.
  *
  * These are never inner MCP error codes. An inner MCP error travels inside a
  * successful ACP response's `error` carrier instead.
@@ -44,12 +48,15 @@ export const McpBindingErrorCode = {
   invalidParams: -32602,
   /** The ACP operation was cancelled. */
   requestCancelled: -32800,
-  /** A binding resource limit was exceeded. */
-  resourceLimitExceeded: -33000,
+  /**
+   * The receiver has reached a capacity limit, such as its number of active
+   * requests. A later attempt can succeed.
+   */
+  overloaded: -32004,
   /** No registration is available for the requested server ID. */
-  serverUnavailable: -33001,
+  resourceNotFound: -32002,
   /** The backend or transport failed without a valid MCP outcome. */
-  backendFailed: -33002,
+  internalError: -32603,
 } as const;
 
 /**
@@ -216,7 +223,7 @@ export type McpOperationContext = {
  *
  * Return the MCP outcome. Throw an {@link McpProtocolError} to answer with an
  * inner MCP error. Any other thrown error, including a `RequestError`, is
- * reported as an outer binding failure (`-33002`), or as `-32800` when the
+ * reported as an outer binding failure (`-32603`), or as `-32800` when the
  * request was cancelled.
  *
  * Whether a request is served at all is decided before the handler runs, by
@@ -330,7 +337,7 @@ export type McpServerOptions = {
    * settles.
    *
    * Any other error thrown from `admit` is a failure of the check, not a
-   * rejection: the handler is not called, and the caller gets `-33002` with
+   * rejection: the handler is not called, and the caller gets `-32603` with
    * the message "MCP server admission check failed".
    */
   admit?: (request: McpAdmissionRequest) => MaybePromise<void>;
@@ -341,7 +348,7 @@ export type McpServerOptions = {
   serverId?: string;
   /**
    * Maximum concurrently active requests for this server. Requests over the
-   * limit fail with `-33000`. Defaults to 64.
+   * limit fail with `-32004` (Overloaded). Defaults to 64.
    */
   maxActiveRequests?: number;
 };
@@ -404,7 +411,7 @@ export class McpProtocolError extends Error {
  * {@link McpAdmissionRequest.requireSession} and
  * {@link McpAdmissionRequest.rejectSession} throw it for you. The caller gets
  * an outer ACP `-32602` (Invalid params) with this error's message. It is not
- * an inner MCP error, and not a binding failure (`-33002`).
+ * an inner MCP error, and not a binding failure (`-32603`).
  *
  * A {@link McpRequestHandler} can also throw it, before doing any of the
  * request's work, with the same result. It has to reach the provider: the MCP
@@ -690,7 +697,7 @@ export class McpOverAcpProvider {
       ?.servers.get(envelope.serverId);
     if (!server) {
       throw new RequestError(
-        McpBindingErrorCode.serverUnavailable,
+        McpBindingErrorCode.resourceNotFound,
         "MCP server registration unavailable",
         { serverId: envelope.serverId },
       );
@@ -703,7 +710,7 @@ export class McpOverAcpProvider {
     }
     if (server.active.size >= server.maxActiveRequests) {
       throw new RequestError(
-        McpBindingErrorCode.resourceLimitExceeded,
+        McpBindingErrorCode.overloaded,
         "MCP-over-ACP active request limit exceeded",
         { serverId: envelope.serverId },
       );
@@ -876,7 +883,7 @@ function admissionRequest(
   };
 }
 
-/** A failure detected by the binding itself, reported as `-33002`. */
+/** A failure detected by the binding itself, reported as `-32603`. */
 class BindingFailure extends Error {}
 
 /**
@@ -918,12 +925,12 @@ function toOuterError(
     );
   }
   if (error instanceof BindingFailure) {
-    return new RequestError(McpBindingErrorCode.backendFailed, error.message);
+    return new RequestError(McpBindingErrorCode.internalError, error.message);
   }
   // Never let the server's own ACP error pose as a binding error code.
   const thrown = error instanceof AdmissionFailure ? error.thrown : error;
   return new RequestError(
-    McpBindingErrorCode.backendFailed,
+    McpBindingErrorCode.internalError,
     error instanceof AdmissionFailure
       ? error.message
       : "MCP server handler failed",
@@ -953,9 +960,9 @@ export class McpServerRegistration {
   }
 
   /**
-   * Removes the registration. Future requests fail with `-33001`; active
-   * requests are cancelled, and the returned promise resolves once their
-   * handlers have settled.
+   * Removes the registration. Future requests fail with `-32002` (Resource
+   * not found). Active requests are cancelled, and the returned promise
+   * resolves once their handlers have settled.
    */
   dispose(): Promise<void> {
     return this.release();
@@ -1048,7 +1055,7 @@ export class McpOverAcpCaller {
       const outcome = parseMcpOutcome(response);
       if (!outcome) {
         throw new RequestError(
-          McpBindingErrorCode.backendFailed,
+          McpBindingErrorCode.internalError,
           "Invalid MCP-over-ACP response carrier",
           { response },
         );

@@ -1756,6 +1756,7 @@ export type AgentResponse =
         | NewSessionResponse
         | ListSessionsResponse
         | DeleteSessionResponse
+        | SetSessionTitleResponse
         | ResumeSessionResponse
         | CloseSessionResponse
         | CancelToolCallResponse
@@ -1961,6 +1962,16 @@ export type SessionCapabilities = {
    * Supplying `{}` means the Agent supports `systemPrompt` in `append` mode.
    */
   systemPrompt?: SessionSystemPromptCapabilities | null;
+  /**
+   * Whether the Agent supports `session/set_title`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent does not advertise support.
+   * Supplying `{}` means Clients can set session titles.
+   *
+   * Agents report titles through `session/list` and `session_info_update` whether or not
+   * they advertise this capability.
+   */
+  title?: SessionTitleCapabilities | null;
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
@@ -2242,6 +2253,26 @@ export type SessionSystemPromptModeCapabilities = {
  * instructions with the Client-provided system prompt.
  */
 export type SessionSystemPromptOverrideCapabilities = {
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Capabilities for the `session/set_title` method.
+ *
+ * Supplying `{}` means Clients can set session titles.
+ *
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v2/session-titles#checking-support)
+ */
+export type SessionTitleCapabilities = {
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
@@ -3059,6 +3090,31 @@ export type SessionListCursor = string;
  * Response from deleting a session.
  */
 export type DeleteSessionResponse = {
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Response from setting the title of a session.
+ *
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v2/session-titles#setting-a-title)
+ */
+export type SetSessionTitleResponse = {
+  /**
+   * The title the Agent stored, in plain text.
+   *
+   * It differs from the requested title if the Agent normalized it. Clients SHOULD
+   * display this value rather than the one they sent.
+   */
+  title: string;
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
@@ -4547,16 +4603,24 @@ export type Cost = {
 
 /**
  * Context window and cost update for a session.
+ *
+ * Omitted fields leave the last reported values unchanged. `null` clears the
+ * corresponding value. A concrete `_meta` object patches the stored metadata by
+ * top-level key.
  */
 export type UsageUpdate = {
   /**
    * Tokens currently in context.
+   *
+   * Omitted leaves the last reported value unchanged. `null` clears it. A value replaces it.
    */
-  used: number;
+  used?: number | null;
   /**
    * Total context window size in tokens.
+   *
+   * Omitted leaves the last reported size unchanged. `null` clears it. A value replaces it.
    */
-  size: number;
+  size?: number | null;
   /**
    * Cumulative session cost.
    *
@@ -5057,6 +5121,7 @@ export type ClientRequest = {
     | NewSessionRequest
     | ListSessionsRequest
     | DeleteSessionRequest
+    | SetSessionTitleRequest
     | ResumeSessionRequest
     | CloseSessionRequest
     | CancelToolCallRequest
@@ -5592,6 +5657,44 @@ export type DeleteSessionRequest = {
    * The ID of the session to delete.
    */
   sessionId: SessionId;
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Request parameters for setting the title of a session.
+ *
+ * Only available if the Agent supports the `session.title` capability.
+ *
+ * The session does not need to be active on the connection, so Clients can rename sessions
+ * they found through `session/list`. A session that does not exist gets `-32002`.
+ *
+ * The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
+ * replace the title with one it generates.
+ *
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v2/session-titles#setting-a-title)
+ */
+export type SetSessionTitleRequest = {
+  /**
+   * The ID of the session to rename.
+   */
+  sessionId: SessionId;
+  /**
+   * The new title for the session, in plain text.
+   *
+   * Required and non-null. The Agent MAY normalize the title before storing it, for
+   * example by trimming whitespace or truncating it. A title the Agent doesn't accept,
+   * including one that is empty after normalization, gets `-32602`.
+   */
+  title: string;
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.

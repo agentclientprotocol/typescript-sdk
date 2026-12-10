@@ -39,6 +39,25 @@ const HMAC_CONTEXT = "mcp-over-acp-http-adapter/server/v1\0";
 const SSE_KEEPALIVE_MS = 15_000;
 
 /**
+ * The bridge's own JSON-RPC error codes, for a request that ends without an
+ * MCP outcome.
+ *
+ * The MCP client on the HTTP side reads every error code as an MCP code. When
+ * `mcp/message` fails with an ACP error, the bridge reports one of these
+ * codes in place of the ACP code. It also uses them for its own failures,
+ * such as a request body that is too large. They are outside `-32768` through
+ * `-32000`, the range that JSON-RPC reserves.
+ */
+const BridgeErrorCode = {
+  /** The bridge or the provider has reached a limit. */
+  resourceLimitExceeded: -33000,
+  /** The provider has no registration for the server ID. */
+  serverUnavailable: -33001,
+  /** The request failed for any other reason. */
+  requestFailed: -33002,
+} as const;
+
+/**
  * An MCP server declaration using the HTTP transport.
  *
  * Structurally matches the ACP `McpServerHttp` declaration with
@@ -322,7 +341,13 @@ export class McpOverAcpHttpBridge {
       void this.handle(state, context, req, res).catch((error: unknown) => {
         console.error("MCP-over-ACP HTTP bridge failed", error);
         if (!res.headersSent) {
-          sendJsonRpcError(res, 500, null, -33002, "MCP bridge failure");
+          sendJsonRpcError(
+            res,
+            500,
+            null,
+            BridgeErrorCode.requestFailed,
+            "MCP bridge failure",
+          );
         } else {
           res.destroy();
         }
@@ -377,7 +402,7 @@ export class McpOverAcpHttpBridge {
         res,
         429,
         null,
-        McpBindingErrorCode.resourceLimitExceeded,
+        BridgeErrorCode.resourceLimitExceeded,
         "Too many outstanding MCP responses",
       );
       return;
@@ -397,7 +422,7 @@ export class McpOverAcpHttpBridge {
           res,
           413,
           null,
-          McpBindingErrorCode.resourceLimitExceeded,
+          BridgeErrorCode.resourceLimitExceeded,
           "Request body too large",
         );
         drainRejectedRequest(req);
@@ -577,7 +602,7 @@ export class McpOverAcpHttpBridge {
       stream?.end(
         jsonRpcError(
           request.id,
-          McpBindingErrorCode.resourceLimitExceeded,
+          BridgeErrorCode.resourceLimitExceeded,
           "MCP notification buffer overflow",
         ),
       );
@@ -771,18 +796,25 @@ function projectOutcome(
 }
 
 /**
- * Projects an outer ACP failure of `mcp/message` for the HTTP client.
+ * Builds the JSON-RPC error that the HTTP client gets when `mcp/message`
+ * fails with an outer ACP error.
  *
- * Codes that mean the same to an MCP client pass through. Every other code
- * becomes `-33002` with the ACP error's message.
+ * The ACP code is translated to one of {@link BridgeErrorCode}:
  *
- * A `-32602` is the provider refusing the request for its ACP envelope: a
- * session it needs or rejects, or a duplicate request ID. It becomes `-33002`
- * too, because to the HTTP client `-32602` would mean that its own MCP params
- * are invalid. Its message is rewritten for the same reason: a model that
- * reads "Invalid params" retries the tool with other arguments. The new
- * message gives the provider's reason (see {@link refusalReason}) and says
- * that other arguments will not help. No `data` is forwarded.
+ * - `-32004` (Overloaded) becomes `-33000`.
+ * - `-32002` (Resource not found) becomes `-33001`.
+ * - `-32800` (Request cancelled) is kept.
+ * - Every other code becomes `-33002`.
+ *
+ * The ACP error's message is kept, except for `-32602`. A `-32602` is the
+ * provider refusing the request for its ACP envelope: a session it needs or
+ * rejects, or a duplicate request ID. To the HTTP client `-32602` would mean
+ * that its own MCP params are invalid, and a model that reads "Invalid
+ * params" retries the tool with other arguments. The new message gives the
+ * provider's reason (see {@link refusalReason}) and says that other arguments
+ * will not help.
+ *
+ * No `data` is forwarded.
  */
 function projectBindingError(error: unknown, id: string | number): unknown {
   if (
@@ -792,27 +824,34 @@ function projectBindingError(error: unknown, id: string | number): unknown {
     const reason = refusalReason(error);
     return jsonRpcError(
       id,
-      McpBindingErrorCode.backendFailed,
+      BridgeErrorCode.requestFailed,
       "The MCP server refused this request before running it. " +
         (reason === "" ? "" : `Reason: ${reason}. `) +
         "Changing the tool arguments will not help.",
     );
   }
-  const code =
-    error instanceof RequestError &&
-    (
-      [
-        McpBindingErrorCode.resourceLimitExceeded,
-        McpBindingErrorCode.serverUnavailable,
-        McpBindingErrorCode.backendFailed,
-        McpBindingErrorCode.requestCancelled,
-      ] as number[]
-    ).includes(error.code)
-      ? error.code
-      : McpBindingErrorCode.backendFailed;
-  const message =
-    error instanceof RequestError ? error.message : "MCP binding failure";
-  return jsonRpcError(id, code, message);
+  if (!(error instanceof RequestError)) {
+    return jsonRpcError(
+      id,
+      BridgeErrorCode.requestFailed,
+      "MCP binding failure",
+    );
+  }
+  let code: number;
+  switch (error.code) {
+    case McpBindingErrorCode.overloaded:
+      code = BridgeErrorCode.resourceLimitExceeded;
+      break;
+    case McpBindingErrorCode.resourceNotFound:
+      code = BridgeErrorCode.serverUnavailable;
+      break;
+    case McpBindingErrorCode.requestCancelled:
+      code = McpBindingErrorCode.requestCancelled;
+      break;
+    default:
+      code = BridgeErrorCode.requestFailed;
+  }
+  return jsonRpcError(id, code, error.message);
 }
 
 /**
