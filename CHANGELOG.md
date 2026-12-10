@@ -2,6 +2,13 @@
 
 Migration guide: [Stable and unstable protocol entrypoints](MIGRATION_STABLE_UNSTABLE.md).
 
+## [2.14.0](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.13.2...v2.14.0) (2026-12-10)
+
+
+### Features
+
+* update to schema v1.37.0 and v2.0.0-beta.6 ([#394](https://github.com/agentclientprotocol/typescript-sdk/issues/394)) ([c9ff717](https://github.com/agentclientprotocol/typescript-sdk/commit/c9ff71785014e7c20dd8415bf1c43d93ad867d44))
+
 ## [2.13.2](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.13.1...v2.13.2) (2026-12-08)
 
 
