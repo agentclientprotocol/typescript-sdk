@@ -123,6 +123,42 @@ function sseEvents(text: string): unknown[] {
     .map((data) => JSON.parse(data));
 }
 
+/**
+ * Posts a tool call through a bridge whose provider fails `mcp/message` with
+ * `error`, and returns the HTTP status and JSON body.
+ */
+async function postToFailingProvider(
+  error: RequestError,
+): Promise<{ status: number; body: unknown }> {
+  const caller = new McpOverAcpCaller();
+  const bridge = new McpOverAcpHttpBridge(caller);
+  const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
+  const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
+  const agent: AgentConnection = createAgent()
+    .onNotification(methods.agent.mcp.message, caller.handleNotification)
+    .connect(ndJsonStream(agentToClient.writable, clientToAgent.readable));
+  const client: ClientConnection = createClient()
+    .onRequest(methods.client.mcp.message, () => {
+      throw error;
+    })
+    .connect(ndJsonStream(clientToAgent.writable, agentToClient.readable));
+  try {
+    const http = await bridge.toHttp(agent.client, {
+      type: "acp",
+      name: "tools",
+      serverId: "srv-1",
+    });
+    const response = await post(http, "tools/call", {
+      id: "http-1",
+      params: { name: "echo" },
+    });
+    return { status: response.status, body: await response.json() };
+  } finally {
+    agent.close();
+    client.close();
+  }
+}
+
 describe("McpOverAcpHttpBridge", () => {
   let env: ReturnType<typeof setup> | undefined;
 
@@ -319,31 +355,12 @@ describe("McpOverAcpHttpBridge", () => {
   ])(
     "rewords a -32602 from a provider that $provider",
     async ({ message, data, reason }) => {
-      const caller = new McpOverAcpCaller();
-      const bridge = new McpOverAcpHttpBridge(caller);
-      const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
-      const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
-      const agent: AgentConnection = createAgent()
-        .onNotification(methods.agent.mcp.message, caller.handleNotification)
-        .connect(ndJsonStream(agentToClient.writable, clientToAgent.readable));
-      const client: ClientConnection = createClient()
-        .onRequest(methods.client.mcp.message, () => {
-          throw new RequestError(-32602, message, data);
-        })
-        .connect(ndJsonStream(clientToAgent.writable, agentToClient.readable));
-      try {
-        const http = await bridge.toHttp(agent.client, {
-          type: "acp",
-          name: "tools",
-          serverId: "srv-1",
-        });
-        const rejected = await post(http, "tools/call", {
-          id: "http-1",
-          params: { name: "echo" },
-        });
-        expect(rejected.status).toBe(200);
-        // No `data`: the reason is in the message.
-        expect(await rejected.json()).toEqual({
+      // No `data`: the reason is in the message.
+      await expect(
+        postToFailingProvider(new RequestError(-32602, message, data)),
+      ).resolves.toEqual({
+        status: 200,
+        body: {
           jsonrpc: "2.0",
           id: "http-1",
           error: {
@@ -353,13 +370,30 @@ describe("McpOverAcpHttpBridge", () => {
               reason +
               "Changing the tool arguments will not help.",
           },
-        });
-      } finally {
-        agent.close();
-        client.close();
-      }
+        },
+      });
     },
   );
+
+  // The HTTP client reads every code as an MCP code, so an outer ACP code is
+  // translated to one of the bridge's own.
+  it.each([
+    [-32004, -33000],
+    [-32002, -33001],
+    [-32800, -32800],
+    [-32603, -33002],
+  ])("reports an outer ACP %i as %i", async (acpCode, bridgeCode) => {
+    await expect(
+      postToFailingProvider(new RequestError(acpCode, "provider failed")),
+    ).resolves.toEqual({
+      status: 200,
+      body: {
+        jsonrpc: "2.0",
+        id: "http-1",
+        error: { code: bridgeCode, message: "provider failed" },
+      },
+    });
+  });
 
   it("tells the resolver which connection a request is forwarded on", async () => {
     // One bridge and caller serve two ACP connections. Both clients declare

@@ -298,7 +298,7 @@ async function outcomeOf(
   }
   await response.body?.cancel().catch(() => {});
   throw new RequestError(
-    McpBindingErrorCode.backendFailed,
+    McpBindingErrorCode.internalError,
     `MCP server returned HTTP ${response.status} without a JSON-RPC response`,
   );
 }
@@ -349,7 +349,7 @@ async function readEventStream(
   }
   if (cx.signal.aborted) throw cx.signal.reason;
   throw new RequestError(
-    McpBindingErrorCode.backendFailed,
+    McpBindingErrorCode.internalError,
     "MCP server stream ended without a response",
   );
 }
@@ -362,7 +362,7 @@ function terminalOutcome(message: unknown, requestId: string): McpOutcome {
     id === requestId || (id == null && outcome && "error" in outcome);
   if (!outcome || !matches) {
     throw new RequestError(
-      McpBindingErrorCode.backendFailed,
+      McpBindingErrorCode.internalError,
       "MCP server returned an invalid JSON-RPC response",
     );
   }

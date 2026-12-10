@@ -1128,7 +1128,7 @@ const agentRequestSpecs = {
     schema.SessionOptionsRequest,
     schema.SessionOptionsResponse
   >(schema.AGENT_METHODS.session_options, validate.zSessionOptionsRequest),
-  unstable_setSessionTitle: requestSpec<
+  setSessionTitle: requestSpec<
     schema.SetSessionTitleRequest,
     schema.SetSessionTitleResponse
   >(schema.AGENT_METHODS.session_set_title, validate.zSetSessionTitleRequest),
@@ -1354,10 +1354,23 @@ export type AgentRequestHandlersByMethod = {
    * With a `cursorId`, the new session's history is the source session's
    * history before that session cursor. Throw `-32602` for a `cursorId` the
    * Agent did not announce on the source session, no longer accepts, or
-   * whose `capabilities` do not include `fork`. Do not fork the whole session
-   * in that case. Send `cursor_update` only when the Client advertises the
-   * `session.cursors` capability. The new session does not inherit the
-   * source session's cursors.
+   * whose `capabilities` do not include `fork`. Do not fork at another
+   * position in that case.
+   *
+   * Without a `cursorId`, you choose the position. Fork at the latest
+   * position you can, and do not reject the request only because it has no
+   * `cursorId`. You can reject it while a prompt turn is running on the
+   * source session. If you accept it then, the new session can contain all,
+   * part, or none of that turn.
+   *
+   * Send `cursor_update` only when the Client advertises the
+   * `session.cursors` capability. For such a Client, announce a cursor for
+   * the end of the session, so that the Client can fork there. Give it
+   * `capabilities.fork` and anchor it `after` the session's last entity.
+   * Announce it each time a prompt turn ends, before you respond to
+   * `session/prompt`, and at the end of a replay.
+   *
+   * The new session does not inherit the source session's cursors.
    */
   [schema.AGENT_METHODS.session_fork]: AgentRequestHandler<
     schema.ForkSessionRequest,
@@ -1413,9 +1426,21 @@ export type AgentRequestHandlersByMethod = {
     schema.SessionOptionsResponse
   >;
   /**
-   * Handles `session/set_title`. Respond with the stored title after storing
-   * it. A title that is invalid after normalization gets `-32602`, and an
-   * unknown session gets `-32002`.
+   * Handles `session/set_title`.
+   *
+   * The session does not have to be active on the connection, so Clients can
+   * rename sessions they found through `session/list`. Throw `-32002` for a
+   * session that does not exist.
+   *
+   * Respond once you have stored the title, with the title you stored. You
+   * can normalize it first, for example by trimming whitespace or truncating
+   * it. Throw `-32602`, with a message that says why, for a title you do not
+   * accept. A title that is empty after normalization always gets `-32602`.
+   *
+   * After a successful response, do not replace the title with one you
+   * generate, and discard a title you were generating. A later
+   * `session/set_title` replaces the title as usual. The request can arrive
+   * while a prompt turn is in progress, and it does not affect the turn.
    */
   [schema.AGENT_METHODS.session_set_title]: AgentRequestHandler<
     schema.SetSessionTitleRequest,

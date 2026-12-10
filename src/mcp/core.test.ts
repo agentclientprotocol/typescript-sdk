@@ -226,7 +226,7 @@ describe("MCP-over-ACP", () => {
 
     await expectOuterError(
       connections.call("missing", "tools/list"),
-      McpBindingErrorCode.serverUnavailable,
+      McpBindingErrorCode.resourceNotFound,
     );
 
     const server = connections.register({
@@ -236,7 +236,7 @@ describe("MCP-over-ACP", () => {
     await server.dispose();
     await expectOuterError(
       connections.call(server.serverId, "tools/list"),
-      McpBindingErrorCode.serverUnavailable,
+      McpBindingErrorCode.resourceNotFound,
     );
     expect(() =>
       connections.register({
@@ -408,7 +408,7 @@ describe("MCP-over-ACP", () => {
 
     await expectOuterError(
       connections.call(server.serverId, "tools/call"),
-      McpBindingErrorCode.resourceLimitExceeded,
+      McpBindingErrorCode.overloaded,
     );
     finish.resolve();
     await expect(first).resolves.toEqual({ result: {} });
@@ -932,7 +932,7 @@ describe("MCP-over-ACP", () => {
     const call = (name: string) =>
       expectOuterError(
         connections.call(server.serverId, "tools/call", { name }),
-        McpBindingErrorCode.backendFailed,
+        McpBindingErrorCode.internalError,
       );
 
     const failed = await call("other");
@@ -991,7 +991,7 @@ describe("MCP-over-ACP", () => {
     );
     const failed = await expectOuterError(
       call("other"),
-      McpBindingErrorCode.backendFailed,
+      McpBindingErrorCode.internalError,
     );
     expect(failed.data).toMatchObject({ code: -32602 });
   });
@@ -1081,17 +1081,17 @@ describe("MCP-over-ACP", () => {
       name: "nested",
       handler: () => {
         throw new RequestError(
-          McpBindingErrorCode.serverUnavailable,
+          McpBindingErrorCode.resourceNotFound,
           "nested failure",
         );
       },
     });
     const error = await expectOuterError(
       connections.call(server.serverId, "tools/call"),
-      McpBindingErrorCode.backendFailed,
+      McpBindingErrorCode.internalError,
     );
     expect(error.data).toMatchObject({
-      code: McpBindingErrorCode.serverUnavailable,
+      code: McpBindingErrorCode.resourceNotFound,
     });
   });
 
@@ -1118,7 +1118,7 @@ describe("MCP-over-ACP", () => {
     });
     await expectOuterError(
       connections.call(server.serverId, "tools/call"),
-      McpBindingErrorCode.backendFailed,
+      McpBindingErrorCode.internalError,
     );
   });
 
@@ -1132,7 +1132,7 @@ describe("MCP-over-ACP", () => {
     });
     await expectOuterError(
       connections.call(server.serverId, "tools/call"),
-      McpBindingErrorCode.backendFailed,
+      McpBindingErrorCode.internalError,
     );
   });
 
@@ -1146,7 +1146,7 @@ describe("MCP-over-ACP", () => {
     });
     await expectOuterError(
       connections.call(server.serverId, "tools/list"),
-      McpBindingErrorCode.backendFailed,
+      McpBindingErrorCode.internalError,
     );
   });
 });

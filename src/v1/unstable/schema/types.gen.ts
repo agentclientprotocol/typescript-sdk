@@ -1899,19 +1899,13 @@ export type SessionCapabilities = {
    */
   options?: SessionOptionsCapabilities | null;
   /**
-   * **UNSTABLE**
+   * Whether the Agent supports `session/set_title`.
    *
-   * This capability is not part of the spec yet, and may be removed or changed at any point.
+   * Optional. Omitted or `null` both mean the Agent does not advertise support.
+   * Supplying `{}` means Clients can set session titles.
    *
-   * Whether the agent supports `session/set_title`.
-   *
-   * Agents report titles through `session/list` and `session_info_update` without this
-   * capability. It only advertises that Clients can set titles.
-   *
-   * Optional. Omitted or `null` both mean the agent does not advertise support.
-   * Supplying `{}` means the agent supports setting session titles.
-   *
-   * @experimental
+   * Agents report titles through `session/list` and `session_info_update` whether or not
+   * they advertise this capability.
    */
   title?: SessionTitleCapabilities | null;
   /**
@@ -2167,16 +2161,11 @@ export type SessionOptionsCapabilities = {
 };
 
 /**
- * **UNSTABLE**
+ * Capabilities for the `session/set_title` method.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * Supplying `{}` means Clients can set session titles.
  *
- * Capabilities for Client-set session titles.
- *
- * Supplying `{}` means the agent supports `session/set_title`. Agents report titles
- * through `session/list` and `session_info_update` without this capability.
- *
- * @experimental
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/draft/session-titles#checking-support)
  */
 export type SessionTitleCapabilities = {
   /**
@@ -3506,8 +3495,8 @@ export type SessionStatus = "open" | "saved" | string;
  * The result is a snapshot. The options a session actually starts with are the ones in
  * the session setup response.
  *
- * Agents only return `type: "boolean"` options when the Client advertises
- * `sessionCapabilities.configOptions.boolean`.
+ * Agents MUST NOT return `type: "boolean"` options unless the Client advertised
+ * `clientCapabilities.session.configOptions.boolean`.
  *
  * @experimental
  */
@@ -3538,19 +3527,15 @@ export type SessionOptionsResponse = {
 };
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Response from setting the title of a session.
  *
- * @experimental
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/draft/session-titles#setting-a-title)
  */
 export type SetSessionTitleResponse = {
   /**
    * The title the Agent stored.
    *
-   * This differs from the requested title if the Agent normalized it. Clients SHOULD
+   * It differs from the requested title if the Agent normalized it. Clients SHOULD
    * display this value rather than the one they sent.
    */
   title: string;
@@ -3782,6 +3767,7 @@ export type ErrorCode =
   | -32000
   | -32002
   | -32003
+  | -32004
   | number;
 
 /**
@@ -6089,19 +6075,22 @@ export type NewSessionRequest = {
    *
    * This capability is not part of the spec yet, and may be removed or changed at any point.
    *
-   * Initial values for the session's config options.
+   * Initial values for the new session's configuration options.
    *
-   * Optional. Omitted and `null` are equivalent to an empty list. Clients MUST only send
-   * this when the Agent advertises `sessionCapabilities.options`.
+   * Clients MUST send `configOptions` only when the Agent advertises
+   * `sessionCapabilities.options`. When they include the field, they MUST send an
+   * array. Omit it or send `[]` to use the Agent's defaults for the new session.
    *
-   * The Agent applies the entries in list order, as if the Client had called
-   * `session/set_config_option` for each entry after the session was set up. Malformed
-   * entries and duplicate `configId` values fail the request with `-32602`. The Agent MUST
-   * ignore an entry whose `configId` is unknown, whose `type` does not match the option,
-   * or whose value is not allowed when it is applied. The `configOptions` in the response contain the values the session actually
-   * has. The Agent SHOULD NOT send `config_option_update` notifications for these entries,
-   * and SHOULD NOT send other `session/update` notifications caused by applying them
-   * before it responds.
+   * The Agent applies the entries in order, as if the Client had called
+   * `session/set_config_option` once per entry after setup.
+   *
+   * The Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate
+   * `configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does
+   * not match the option, or the option does not accept the value at that point.
+   *
+   * The response reports the resulting values in `configOptions`. The Agent SHOULD NOT
+   * send `config_option_update` notifications for these entries. It SHOULD NOT send
+   * other `session/update` notifications caused by these entries before it responds.
    *
    * @experimental
    */
@@ -6346,8 +6335,8 @@ export type SystemPromptMode = "append" | "override" | string;
  * `session/set_config_option`, an unknown `configId`, a `type` that does not match the
  * option, or a value that is not allowed is ignored instead of rejected.
  *
- * Clients only send `type: "boolean"` entries when they advertise
- * `sessionCapabilities.configOptions.boolean`.
+ * Clients MUST NOT send `type: "boolean"` entries unless they advertised
+ * `clientCapabilities.session.configOptions.boolean`.
  *
  * @experimental
  */
@@ -6426,17 +6415,21 @@ export type LoadSessionRequest = {
    *
    * This capability is not part of the spec yet, and may be removed or changed at any point.
    *
-   * Initial values for the session's config options.
+   * Initial values for the loaded session's configuration options.
    *
-   * Optional. Omitted and `null` are equivalent to an empty list. Clients MUST only send
-   * this when the Agent advertises `sessionCapabilities.options`.
+   * Clients MUST send `configOptions` only when the Agent advertises
+   * `sessionCapabilities.options`. When they include the field, they MUST send an
+   * array. Omit it or send `[]` to use the session's restored values.
    *
-   * The Agent applies the entries in list order, as if the Client had called
-   * `session/set_config_option` for each entry after the session was set up. Malformed
-   * entries and duplicate `configId` values fail the request with `-32602`. The Agent MUST
-   * ignore an entry whose `configId` is unknown, whose `type` does not match the option,
-   * or whose value is not allowed when it is applied. The `configOptions` in the response contain the values the session actually
-   * has. The Agent SHOULD NOT send `config_option_update` notifications for these entries.
+   * The Agent applies the entries in order, as if the Client had called
+   * `session/set_config_option` once per entry after setup.
+   *
+   * The Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate
+   * `configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does
+   * not match the option, or the option does not accept the value at that point.
+   *
+   * The response reports the resulting values in `configOptions`. The Agent SHOULD NOT
+   * send `config_option_update` notifications for these entries.
    *
    * @experimental
    */
@@ -6556,11 +6549,15 @@ export type ForkSessionRequest = {
    * The session cursor to fork at. The new session's history is the source
    * session's history before the cursor.
    *
-   * Optional. Omitted and `null` are equivalent and fork the whole session.
+   * Optional. Omitted and `null` are equivalent. Without it, the Agent chooses
+   * the position to fork at. The Agent MUST NOT reject the request only
+   * because it has no `cursorId`, and SHOULD fork at the latest position it
+   * can. Clients SHOULD send it when they hold a cursor that advertises
+   * `capabilities.fork` for the position they want.
+   *
    * Clients MUST only send the ID of a cursor that the Agent announced on the
    * source session and that currently advertises `capabilities.fork`. The Agent
-   * rejects any other ID with `-32602`. It does not fall back to forking the
-   * whole session.
+   * rejects any other ID with `-32602`.
    *
    * @experimental
    */
@@ -6596,20 +6593,23 @@ export type ForkSessionRequest = {
    *
    * This capability is not part of the spec yet, and may be removed or changed at any point.
    *
-   * Initial values for the forked session's config options.
+   * Initial values for the forked session's configuration options.
    *
-   * Optional. Omitted and `null` are equivalent to an empty list. Clients MUST only send
-   * this when the Agent advertises `sessionCapabilities.options`.
+   * Clients MUST send `configOptions` only when the Agent advertises
+   * `sessionCapabilities.options`. When they include the field, they MUST send an
+   * array. Omit it or send `[]` to use the configuration the fork would otherwise start
+   * with.
    *
-   * The Agent applies the entries in list order on top of the configuration the fork
-   * starts with, as if the Client had called `session/set_config_option` for each entry
-   * after the session was set up. Malformed entries and duplicate `configId` values fail
-   * the request with `-32602`. The Agent MUST ignore an entry whose `configId` is unknown,
-   * whose `type` does not match the option, or whose value is not allowed when it is
-   * applied. The `configOptions` in the response contain the values the session actually
-   * has. The Agent SHOULD NOT send `config_option_update` notifications for these entries,
-   * and SHOULD NOT send other `session/update` notifications caused by applying them
-   * before it responds.
+   * The Agent applies the entries in order to the fork's starting configuration, as if
+   * the Client had called `session/set_config_option` once per entry after setup.
+   *
+   * The Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate
+   * `configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does
+   * not match the option, or the option does not accept the value at that point.
+   *
+   * The response reports the resulting values in `configOptions`. The Agent SHOULD NOT
+   * send `config_option_update` notifications for these entries. It SHOULD NOT send
+   * other `session/update` notifications caused by these entries before it responds.
    *
    * @experimental
    */
@@ -6748,9 +6748,10 @@ export type SessionOptionsRequest = {
    */
   cwd: string;
   /**
-   * Additional workspace roots to resolve options for. Each path MUST be absolute.
+   * Workspace roots the Agent uses alongside `cwd` to determine session options.
    *
-   * Optional. Omitted and `null` are equivalent to an empty list.
+   * If a Client includes `additionalDirectories`, it MUST send an array of absolute
+   * paths. Omit the field or send `[]` to use `cwd` as the only workspace root.
    */
   additionalDirectories?: Array<string>;
   /**
@@ -6777,34 +6778,29 @@ export type SessionOptionsRequest = {
 };
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Request parameters for setting the title of a session.
  *
  * Only available if the Agent supports the `sessionCapabilities.title` capability.
  *
- * The session does not need to be active on the connection. Any session the Agent would
- * return from `session/list` can be retitled. A session that does not exist gets `-32002`.
+ * The session does not need to be active on the connection, so Clients can rename sessions
+ * they found through `session/list`. A session that does not exist gets `-32002`.
  *
- * The Agent responds only after it has stored the title. After a successful response, the
- * Agent SHOULD NOT replace the title with one it generates automatically.
+ * The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
+ * replace the title with one it generates.
  *
- * @experimental
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/draft/session-titles#setting-a-title)
  */
 export type SetSessionTitleRequest = {
   /**
-   * The ID of the session to retitle.
+   * The ID of the session to rename.
    */
   sessionId: SessionId;
   /**
    * The new title for the session.
    *
-   * Required and non-null. Omission and explicit `null` are both invalid. The Agent MAY
-   * normalize the title before storing it, for example by trimming whitespace or
-   * truncating it. The Agent rejects a title that fails its validation, including one
-   * that is empty after normalization, with `-32602`.
+   * Required and non-null. The Agent MAY normalize the title before storing it, for
+   * example by trimming whitespace or truncating it. A title the Agent doesn't accept,
+   * including one that is empty after normalization, gets `-32602`.
    */
   title: string;
   /**
@@ -6864,17 +6860,21 @@ export type ResumeSessionRequest = {
    *
    * This capability is not part of the spec yet, and may be removed or changed at any point.
    *
-   * Initial values for the session's config options.
+   * Initial values for the resumed session's configuration options.
    *
-   * Optional. Omitted and `null` are equivalent to an empty list. Clients MUST only send
-   * this when the Agent advertises `sessionCapabilities.options`.
+   * Clients MUST send `configOptions` only when the Agent advertises
+   * `sessionCapabilities.options`. When they include the field, they MUST send an
+   * array. Omit it or send `[]` to use the session's restored values.
    *
-   * The Agent applies the entries in list order, as if the Client had called
-   * `session/set_config_option` for each entry after the session was set up. Malformed
-   * entries and duplicate `configId` values fail the request with `-32602`. The Agent MUST
-   * ignore an entry whose `configId` is unknown, whose `type` does not match the option,
-   * or whose value is not allowed when it is applied. The `configOptions` in the response contain the values the session actually
-   * has. The Agent SHOULD NOT send `config_option_update` notifications for these entries.
+   * The Agent applies the entries in order, as if the Client had called
+   * `session/set_config_option` once per entry after setup.
+   *
+   * The Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate
+   * `configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does
+   * not match the option, or the option does not accept the value at that point.
+   *
+   * The response reports the resulting values in `configOptions`. The Agent SHOULD NOT
+   * send `config_option_update` notifications for these entries.
    *
    * @experimental
    */

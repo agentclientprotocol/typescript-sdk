@@ -1478,6 +1478,7 @@ export type AgentResponse =
         | LoadSessionResponse
         | ListSessionsResponse
         | DeleteSessionResponse
+        | SetSessionTitleResponse
         | ResumeSessionResponse
         | CloseSessionResponse
         | SetSessionModeResponse
@@ -1698,6 +1699,16 @@ export type SessionCapabilities = {
    */
   systemPrompt?: SessionSystemPromptCapabilities | null;
   /**
+   * Whether the Agent supports `session/set_title`.
+   *
+   * Optional. Omitted or `null` both mean the Agent does not advertise support.
+   * Supplying `{}` means Clients can set session titles.
+   *
+   * Agents report titles through `session/list` and `session_info_update` whether or not
+   * they advertise this capability.
+   */
+  title?: SessionTitleCapabilities | null;
+  /**
    * Whether the agent supports `session/resume`.
    *
    * Optional. Omitted or `null` both mean the agent does not advertise support.
@@ -1839,6 +1850,26 @@ export type SessionSystemPromptModeCapabilities = {
  * instructions with the client-provided system prompt.
  */
 export type SessionSystemPromptOverrideCapabilities = {
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Capabilities for the `session/set_title` method.
+ *
+ * Supplying `{}` means Clients can set session titles.
+ *
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/session-titles#checking-support)
+ */
+export type SessionTitleCapabilities = {
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -2565,6 +2596,31 @@ export type SessionInfo = {
  * Response from deleting a session.
  */
 export type DeleteSessionResponse = {
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Response from setting the title of a session.
+ *
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
+ */
+export type SetSessionTitleResponse = {
+  /**
+   * The title the Agent stored.
+   *
+   * It differs from the requested title if the Agent normalized it. Clients SHOULD
+   * display this value rather than the one they sent.
+   */
+  title: string;
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -3895,6 +3951,7 @@ export type ClientRequest = {
     | LoadSessionRequest
     | ListSessionsRequest
     | DeleteSessionRequest
+    | SetSessionTitleRequest
     | ResumeSessionRequest
     | CloseSessionRequest
     | SetSessionModeRequest
@@ -4634,6 +4691,44 @@ export type DeleteSessionRequest = {
    * The ID of the session to delete.
    */
   sessionId: SessionId;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Request parameters for setting the title of a session.
+ *
+ * Only available if the Agent supports the `sessionCapabilities.title` capability.
+ *
+ * The session does not need to be active on the connection, so Clients can rename sessions
+ * they found through `session/list`. A session that does not exist gets `-32002`.
+ *
+ * The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
+ * replace the title with one it generates.
+ *
+ * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
+ */
+export type SetSessionTitleRequest = {
+  /**
+   * The ID of the session to rename.
+   */
+  sessionId: SessionId;
+  /**
+   * The new title for the session.
+   *
+   * Required and non-null. The Agent MAY normalize the title before storing it, for
+   * example by trimming whitespace or truncating it. A title the Agent doesn't accept,
+   * including one that is empty after normalization, gets `-32602`.
+   */
+  title: string;
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at

@@ -106,19 +106,19 @@
  *
  * When a response is lost, for example because the connection ended, the
  * request may still have taken effect. `session/resume`, `session/list`,
- * `session/close`, `session/delete`, `session/set_config_option`,
- * `auth/login`, `auth/logout`, `auth/status`, `tool_call/cancel`, and
- * `terminal/cancel` can be sent again with the same parameters. Send
- * `session/set_config_option` again before you change that option further,
- * because a late retry overwrites the later change. A repeated `session/new`
- * creates a second session. A repeated `session/prompt` inserts a second user
- * message unless both attempts carry the same `idempotencyKey` and the agent
- * still recognizes it. A successful `session/resume` does not show which keys
- * the agent kept, so do not resend an unanswered prompt automatically when a
- * duplicate would matter. Tell the user that the prompt might already have
- * run and let them decide. Notifications are not sent again. A later copy of
- * `session/cancel` can cancel newer foreground work or a newly held prompt.
- * See
+ * `session/close`, `session/delete`, `session/set_title`,
+ * `session/set_config_option`, `auth/login`, `auth/logout`, `auth/status`,
+ * `tool_call/cancel`, and `terminal/cancel` can be sent again with the same
+ * parameters. Send `session/set_config_option` again before you change that
+ * option further, because a late retry overwrites the later change. A
+ * repeated `session/new` creates a second session. A repeated
+ * `session/prompt` inserts a second user message unless both attempts carry
+ * the same `idempotencyKey` and the agent still recognizes it. A successful
+ * `session/resume` does not show which keys the agent kept, so do not resend
+ * an unanswered prompt automatically when a duplicate would matter. Tell the
+ * user that the prompt might already have run and let them decide.
+ * Notifications are not sent again. A later copy of `session/cancel` can
+ * cancel newer foreground work or a newly held prompt. See
  * [Retrying requests](https://agentclientprotocol.com/protocol/v2/overview#retrying-requests).
  *
  * Top-level `_meta` on upsert updates, including `usage_update`, patches
@@ -128,6 +128,16 @@
  * rule. Metadata on chunks, content items, snapshots, and `plan_update` is
  * not an entity patch. `status` on `compaction_update` is a patch field too:
  * omitted leaves it unchanged, and `null` resets it to `in_progress`.
+ *
+ * `used`, `size`, and `cost` on `usage_update` are patch fields, so an update
+ * can carry only the values that changed. Omitted leaves the last reported
+ * value unchanged, `null` clears it, and a value replaces it. You hold no
+ * usage values for a session until an update sets them.
+ *
+ * Call `session/set_title` only when the agent advertises `session.title`.
+ * The session does not have to be active on the connection. The response
+ * carries the title the agent stored, which can differ from the one you sent.
+ * Show that title, and do not wait for a `session_info_update`.
  *
  * Experimental operations follow their advertised capabilities; local schema
  * selection does not establish peer support. Only send lifecycle

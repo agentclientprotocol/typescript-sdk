@@ -2065,6 +2065,14 @@ const agentRequestSpecs = {
     validate.zDeleteSessionResponse,
     emptyObjectResponse,
   ),
+  setSessionTitle: requestSpec<
+    schema.SetSessionTitleRequest,
+    schema.SetSessionTitleResponse
+  >(
+    schema.AGENT_METHODS.session_set_title,
+    validate.zSetSessionTitleRequest,
+    validate.zSetSessionTitleResponse,
+  ),
   resumeSession: requestSpec<
     schema.ResumeSessionRequest,
     schema.ResumeSessionResponse
@@ -2291,6 +2299,31 @@ export type AgentRequestHandlersByMethod = {
   [schema.AGENT_METHODS.session_delete]: AgentRequestHandler<
     schema.DeleteSessionRequest,
     schema.DeleteSessionResponse | void
+  >;
+  /**
+   * Handles `session/set_title`.
+   *
+   * The session does not have to be active on the connection, so Clients can
+   * rename sessions they found through `session/list`. Throw `-32002` for a
+   * session that does not exist.
+   *
+   * Respond once you have stored the title, with the title you stored. You
+   * can normalize it first, for example by trimming whitespace or truncating
+   * it. Throw `-32602`, with a message that says why, for a title you do not
+   * accept. A title that is empty after normalization always gets `-32602`.
+   *
+   * Send a `session_info_update` with the stored title on each connection
+   * where the session is active. On the requesting connection, send it before
+   * you respond.
+   *
+   * After a successful response, do not replace the title with one you
+   * generate, and discard a title you were generating. A later
+   * `session/set_title` replaces the title as usual. The request can arrive
+   * while the session has foreground work, and it does not affect that work.
+   */
+  [schema.AGENT_METHODS.session_set_title]: AgentRequestHandler<
+    schema.SetSessionTitleRequest,
+    schema.SetSessionTitleResponse
   >;
   /**
    * Handles `session/resume`.

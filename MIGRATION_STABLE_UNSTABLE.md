@@ -128,9 +128,9 @@ of APIs that require `/unstable` include:
   `quota` capability, and the `-32003` (Quota exceeded) error code with its
   data.
 
-Subagent sessions, plan operations, authentication status, and the `speed`
-config option category are stable in both protocol versions and need no
-`/unstable` import:
+Subagent sessions, plan operations, authentication status, session titles, and
+the `speed` config option category are stable in both protocol versions and need
+no `/unstable` import:
 
 - Subagents: the `subagent_update`, `session_message`, and
   `session_message_chunk` session updates, and `session` tool call content. V1
@@ -143,6 +143,8 @@ config option category are stable in both protocol versions and need no
   V1's `plan` update is unchanged.
 - Authentication status: `auth/status`, the `auth/status_update` notification,
   and the agent `auth.status` capability.
+- Session titles: `session/set_title` and the agent `session.title` capability
+  (`sessionCapabilities.title` in v1).
 - The `speed` category on session config options.
 
 For each protocol version, the stable entrypoint's generated types and validators
