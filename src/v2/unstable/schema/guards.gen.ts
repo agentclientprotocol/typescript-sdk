@@ -261,6 +261,9 @@ const zGuardSessionUpdatePromptSuggestionsUpdate =
 const zGuardSessionUpdateCursorUpdate = validate.zCursorUpdate
   .and(z.object({ capabilities: validate.zCursorCapabilities.nullish() }))
   .and(z.object({ sessionUpdate: z.literal("cursor_update") }));
+const zGuardSessionUpdateSessionRewound = validate.zSessionRewound.and(
+  z.object({ sessionUpdate: z.literal("session_rewound") }),
+);
 const zGuardSessionUpdateSubagentUpdate = validate.zSubagentUpdate
   .and(
     z.object({
@@ -1833,6 +1836,16 @@ export const SessionUpdate = {
     );
   },
 
+  /** Narrow to the `session_rewound` variant, validating its payload. */
+  isSessionRewound(
+    value: types.SessionUpdate,
+  ): value is types.SessionRewound & { sessionUpdate: "session_rewound" } {
+    return (
+      tagOf(value, "sessionUpdate") === "session_rewound" &&
+      zGuardSessionUpdateSessionRewound.safeParse(value).success
+    );
+  },
+
   /** Narrow to the `subagent_update` variant, validating its payload. */
   isSubagentUpdate(
     value: types.SessionUpdate,
@@ -1898,6 +1911,7 @@ export const SessionUpdate = {
         "session_info_update",
         "session_message",
         "session_message_chunk",
+        "session_rewound",
         "state_update",
         "subagent_update",
         "terminal_output_chunk",

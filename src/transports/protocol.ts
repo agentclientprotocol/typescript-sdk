@@ -1,4 +1,5 @@
 import { AGENT_METHODS } from "../v1/unstable/schema/index.js";
+import { AGENT_METHODS as V2_AGENT_METHODS } from "../v2/unstable/schema/index.js";
 import { isRecord, isResponseMessage } from "../core/jsonrpc.js";
 import type { AnyMessage } from "../core/jsonrpc.js";
 
@@ -7,7 +8,12 @@ export const HEADER_SESSION_ID = "Acp-Session-Id";
 export const EVENT_STREAM_MIME_TYPE = "text/event-stream";
 export const JSON_MIME_TYPE = "application/json";
 
+// Methods that need a session ID, sent as the `Acp-Session-Id` header or as
+// `params.sessionId`. These are the Agent methods whose params require
+// `sessionId` in v1 or v2. `session/options` is not one of them, because its
+// `sessionId` is optional.
 const SESSION_SCOPED_METHODS = new Set<string>([
+  AGENT_METHODS.session_archive,
   AGENT_METHODS.session_cancel,
   AGENT_METHODS.session_close,
   AGENT_METHODS.session_delete,
@@ -15,9 +21,14 @@ const SESSION_SCOPED_METHODS = new Set<string>([
   AGENT_METHODS.session_load,
   AGENT_METHODS.session_prompt,
   AGENT_METHODS.session_resume,
+  AGENT_METHODS.session_rewind,
   AGENT_METHODS.session_set_config_option,
   AGENT_METHODS.session_set_mode,
-  "session/set_model",
+  AGENT_METHODS.session_set_title,
+  AGENT_METHODS.session_status,
+  AGENT_METHODS.session_unarchive,
+  V2_AGENT_METHODS.terminal_cancel,
+  V2_AGENT_METHODS.tool_call_cancel,
 ]);
 
 export function methodRequiresSessionHeader(method: string): boolean {

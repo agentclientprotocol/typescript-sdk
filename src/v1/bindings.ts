@@ -1089,6 +1089,15 @@ const agentRequestSpecs = {
     schema.ForkSessionRequest,
     schema.ForkSessionResponse
   >(schema.AGENT_METHODS.session_fork, validate.zForkSessionRequest),
+  unstable_rewindSession: requestSpec<
+    schema.RewindSessionRequest,
+    schema.RewindSessionResponse | void,
+    schema.RewindSessionResponse
+  >(
+    schema.AGENT_METHODS.session_rewind,
+    validate.zRewindSessionRequest,
+    emptyObjectResponse,
+  ),
   listSessions: requestSpec<
     schema.ListSessionsRequest,
     schema.ListSessionsResponse
@@ -1370,11 +1379,44 @@ export type AgentRequestHandlersByMethod = {
    * Announce it each time a prompt turn ends, before you respond to
    * `session/prompt`, and at the end of a replay.
    *
-   * The new session does not inherit the source session's cursors.
+   * The new session does not inherit the source session's cursors. The
+   * response carries none of the copied history. A Client that shows that
+   * history calls `session/load` for the new session, so also advertise
+   * `loadSession`.
    */
   [schema.AGENT_METHODS.session_fork]: AgentRequestHandler<
     schema.ForkSessionRequest,
     schema.ForkSessionResponse
+  >;
+  /**
+   * Handles `session/rewind`.
+   *
+   * Remove the session's history after the position of the cursor that
+   * `cursorId` names. The session keeps its ID and the history before that
+   * position. A rewind starts no work and does not restore files.
+   *
+   * Throw `-32602` (Invalid params) for a `cursorId` that you did not announce
+   * on this session, that you no longer accept, or whose `capabilities` do
+   * not include `rewind`.
+   *
+   * If a prompt turn is running on the session, cancel it as if
+   * `session/cancel` had arrived, and then rewind. Stop background work that
+   * the removed history started.
+   *
+   * Send a `session_rewound` update before you respond, on each connection
+   * where the session is active. It invalidates the cursor it names and every
+   * cursor anchored to a removed entity. Send no `cursor_update` for those
+   * cursors, and no update for a removed entity.
+   *
+   * Advertise `capabilities.rewind` on a cursor, and send `session_rewound`,
+   * only to a Client that advertises the `session.rewind` capability. When
+   * you rewind a session on your own, for example for an undo command, send
+   * the same update. Avoid rewinding on your own for a Client without the
+   * capability.
+   */
+  [schema.AGENT_METHODS.session_rewind]: AgentRequestHandler<
+    schema.RewindSessionRequest,
+    schema.RewindSessionResponse | void
   >;
   [schema.AGENT_METHODS.session_list]: AgentRequestHandler<
     schema.ListSessionsRequest,

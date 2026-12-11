@@ -5375,6 +5375,77 @@ describe("schema v2.0.0-beta.6: stable session titles", () => {
   });
 });
 
+describe("schema v2.0.0-beta.7: unstable session rewind", () => {
+  it("round-trips session/rewind with session_rewound before the response", async () => {
+    const events: string[] = [];
+    const rewinds: sdk.RewindSessionRequest[] = [];
+    let clientSession: sdk.ClientSessionCapabilities | null | undefined;
+    const agentApp = agent()
+      .onRequest(methods.agent.initialize, ({ params }) => {
+        clientSession = params.capabilities?.session;
+        return { protocolVersion: PROTOCOL_VERSION, info: agentInfo };
+      })
+      .onRequest(
+        methods.agent.session.rewind,
+        async ({ params, client: agentClient }) => {
+          rewinds.push(params);
+          await agentClient.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "session_rewound",
+              cursorId: params.cursorId,
+            },
+          });
+        },
+      );
+    const clientApp = client().onNotification(
+      methods.client.session.update,
+      ({ params }) => {
+        if (sdk.SessionUpdate.isSessionRewound(params.update)) {
+          events.push(`rewound ${params.update.cursorId}`);
+        }
+      },
+    );
+
+    await clientApp.connectWith(agentApp, async (agentContext) => {
+      await agentContext.request(methods.agent.initialize, {
+        protocolVersion: PROTOCOL_VERSION,
+        info: clientInfo,
+        capabilities: { session: { rewind: {} } },
+      });
+      await expect(
+        agentContext.request(methods.agent.session.rewind, {
+          sessionId: "s",
+          cursorId: "cur_1",
+        }),
+      ).resolves.toEqual({});
+      events.push("response");
+      // A rewind without a cursor fails before the handler runs.
+      await expect(
+        agentContext.request(methods.agent.session.rewind, {
+          sessionId: "s",
+        } as never),
+      ).rejects.toMatchObject({ code: -32602 });
+    });
+    expect(clientSession).toEqual({ rewind: {} });
+    expect(events).toEqual(["rewound cur_1", "response"]);
+    expect(rewinds).toEqual([{ sessionId: "s", cursorId: "cur_1" }]);
+  });
+
+  it("parses the rewind cursor capability and keeps rewind out of the stable entrypoint", () => {
+    expect(
+      unstableZod.zCursorCapabilities.parse({ fork: {}, rewind: {} }),
+    ).toEqual({ fork: {}, rewind: {} });
+    // Without a cursor the Client cannot tell what to remove.
+    expect(() =>
+      unstableZod.zSessionUpdate.parse({ sessionUpdate: "session_rewound" }),
+    ).toThrow();
+
+    expect(stableSdk.methods.agent.session).not.toHaveProperty("rewind");
+    expect(stableSdk.SessionUpdate).not.toHaveProperty("isSessionRewound");
+  });
+});
+
 describe("v2 dispatch order", () => {
   const sessionId = "session-1";
   const idleUpdate: sdk.AnyMessage = {

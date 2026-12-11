@@ -1838,6 +1838,7 @@ export const zQuotaPool = z.object({
   poolId: zQuotaPoolId,
   label: defaultOnError(z.string().nullish(), () => undefined),
   description: defaultOnError(z.string().nullish(), () => undefined),
+  url: defaultOnError(z.url().nullish(), () => undefined),
   state: defaultOnError(zQuotaPoolState.nullish(), () => undefined),
   meters: requiredDefaultOnError(vecSkipError(zQuotaMeter), () => []),
   _meta: defaultOnError(
@@ -2097,6 +2098,9 @@ export const zDeleteSessionResponse = z.object({
  *
  * Response from forking an existing session.
  *
+ * The new session is active once the Agent responds. The response carries none
+ * of the copied history. A Client that shows it calls `session/load` for the new session.
+ *
  * @experimental
  */
 export const zForkSessionResponse = z.object({
@@ -2106,6 +2110,22 @@ export const zForkSessionResponse = z.object({
     vecSkipError(zSessionConfigOption).nullish(),
     () => undefined,
   ),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Response from rewinding a session.
+ *
+ * @experimental
+ */
+export const zRewindSessionResponse = z.object({
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -2391,6 +2411,7 @@ export const zAgentResponse = z.union([
       zListSessionsResponse,
       zDeleteSessionResponse,
       zForkSessionResponse,
+      zRewindSessionResponse,
       zArchiveSessionResponse,
       zUnarchiveSessionResponse,
       zSessionStatusResponse,
@@ -2859,6 +2880,26 @@ export const zCursorForkCapabilities = z.object({
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
+ * Capability to rewind the session to a cursor with `session/rewind`.
+ *
+ * Supplying `{}` advertises support. An omitted or `null` `rewind` does not.
+ * Agents MUST only advertise it to a Client that advertised the
+ * `session.rewind` Client capability.
+ *
+ * @experimental
+ */
+export const zCursorRewindCapabilities = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
  * The methods that currently accept a session cursor.
  *
  * See the [Session Cursors RFD](https://agentclientprotocol.com/rfds/session-cursors).
@@ -2867,6 +2908,7 @@ export const zCursorForkCapabilities = z.object({
  */
 export const zCursorCapabilities = z.object({
   fork: defaultOnError(zCursorForkCapabilities.nullish(), () => undefined),
+  rewind: defaultOnError(zCursorRewindCapabilities.nullish(), () => undefined),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3043,6 +3085,39 @@ export const zCursorUpdate = z.object({
   cursorId: zCursorId,
   capabilities: defaultOnError(zCursorCapabilities.nullish(), () => undefined),
   anchor: zCursorAnchor.nullish(),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Reports that the Agent rewound the session to a session cursor.
+ *
+ * The Agent MUST send this update for every rewind, on each connection where
+ * the session is active and the Client advertised the `session.rewind` Client
+ * capability. That covers a rewind the Client requested with `session/rewind`
+ * and one the Agent started on its own. For a `session/rewind` request, the
+ * Agent MUST send it before the response.
+ *
+ * A Client that receives it removes every entity after the cursor's position
+ * from its copy of the session.
+ * The Client also removes its own copy of every prompt after that position
+ * that the Agent did not report.
+ * The rewind invalidates the cursor that the update names and every cursor
+ * anchored to a removed entity. The Agent sends no `cursor_update` for them.
+ * After this update, the Agent MUST NOT send an update for a removed entity.
+ *
+ * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ *
+ * @experimental
+ */
+export const zSessionRewound = z.object({
+  cursorId: zCursorId,
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3413,6 +3488,11 @@ export const zSessionUpdate = z.union([
       sessionUpdate: z.literal("cursor_update"),
     }),
   ),
+  zSessionRewound.and(
+    z.object({
+      sessionUpdate: z.literal("session_rewound"),
+    }),
+  ),
   zSubagentUpdate.and(
     z.object({
       sessionUpdate: z.literal("subagent_update"),
@@ -3684,6 +3764,27 @@ export const zPromptSuggestionsCapabilities = z.object({
 export const zSessionCursorsCapabilities = z.record(z.string(), z.unknown());
 
 /**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Client support for `session_rewound` session updates.
+ *
+ * Supplying `{}` means the Client removes the rewound history when it receives
+ * `session_rewound`. Agents MUST only send that update to a Client that
+ * advertised this capability. They MUST also only advertise
+ * `capabilities.rewind` on a cursor to such a Client. An Agent SHOULD NOT
+ * rewind a session on its own when the Client did not advertise it.
+ *
+ * A Client that advertises it also advertises `session.cursors`.
+ *
+ * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ *
+ * @experimental
+ */
+export const zSessionRewindCapabilities = z.record(z.string(), z.unknown());
+
+/**
  * Session-related capabilities supported by the client.
  */
 export const zClientSessionCapabilities = z.object({
@@ -3704,6 +3805,7 @@ export const zClientSessionCapabilities = z.object({
     zSessionCursorsCapabilities.nullish(),
     () => undefined,
   ),
+  rewind: defaultOnError(zSessionRewindCapabilities.nullish(), () => undefined),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -4248,8 +4350,8 @@ export const zDeleteSessionRequest = z.object({
  *
  * Request parameters for forking an existing session.
  *
- * Creates a new session based on the context of an existing one, allowing
- * operations like generating summaries without affecting the original session's history.
+ * Creates a new session from the history of an existing one. The source session
+ * does not change.
  *
  * Only available if the Agent supports the `sessionCapabilities.fork` capability.
  *
@@ -4269,6 +4371,39 @@ export const zForkSessionRequest = z.object({
     z.array(zInitialSessionConfigOption),
     () => [],
   ).optional(),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Request parameters for rewinding a session to a session cursor.
+ *
+ * The Agent removes the session's history after the cursor's position. The
+ * session keeps its ID and the history before that position. A rewind starts
+ * no work and does not restore files.
+ *
+ * If a `session/prompt` request is pending on the session, the Agent MUST cancel
+ * that prompt turn as if `session/cancel` had been called, and then rewind. The
+ * Agent MUST stop background work that the removed history started.
+ *
+ * The Agent MUST send a `session_rewound` update before it responds.
+ *
+ * This method has no Agent capability. An Agent that supports it advertises
+ * `capabilities.rewind` on its cursors.
+ *
+ * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ *
+ * @experimental
+ */
+export const zRewindSessionRequest = z.object({
+  sessionId: zSessionId,
+  cursorId: zCursorId,
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -4519,6 +4654,7 @@ export const zClientRequest = z.object({
       zListSessionsRequest,
       zDeleteSessionRequest,
       zForkSessionRequest,
+      zRewindSessionRequest,
       zArchiveSessionRequest,
       zUnarchiveSessionRequest,
       zSessionStatusRequest,

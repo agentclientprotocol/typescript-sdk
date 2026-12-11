@@ -30,6 +30,7 @@ export const methods = {
       list: schema.AGENT_METHODS.session_list,
       delete: schema.AGENT_METHODS.session_delete,
       fork: schema.AGENT_METHODS.session_fork,
+      rewind: schema.AGENT_METHODS.session_rewind,
       archive: schema.AGENT_METHODS.session_archive,
       unarchive: schema.AGENT_METHODS.session_unarchive,
       status: schema.AGENT_METHODS.session_status,
