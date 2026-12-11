@@ -7125,6 +7125,72 @@ describe("schema v1.37.0: stable session titles", () => {
   });
 });
 
+describe("schema v1.38.0: unstable session rewind", () => {
+  it("round-trips session/rewind with session_rewound before the response", async () => {
+    const events: string[] = [];
+    const rewinds: sdk.RewindSessionRequest[] = [];
+    let clientSession: sdk.ClientSessionCapabilities | null | undefined;
+    const agentApp = createAgent()
+      .onRequest(AGENT_METHODS.initialize, ({ params }) => {
+        clientSession = params.clientCapabilities?.session;
+        return { protocolVersion: PROTOCOL_VERSION };
+      })
+      .onRequest(methods.agent.session.rewind, async ({ params, client }) => {
+        rewinds.push(params);
+        await client.notify(CLIENT_METHODS.session_update, {
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: "session_rewound",
+            cursorId: params.cursorId,
+          },
+        });
+      });
+
+    await createClient()
+      .onNotification(CLIENT_METHODS.session_update, ({ params }) => {
+        if (params.update.sessionUpdate === "session_rewound") {
+          events.push(`rewound ${params.update.cursorId}`);
+        }
+      })
+      .connectWith(agentApp, async (agent) => {
+        // A v1 Client that advertises `rewind` also advertises `cursors`.
+        await agent.request(AGENT_METHODS.initialize, {
+          protocolVersion: PROTOCOL_VERSION,
+          clientCapabilities: { session: { cursors: {}, rewind: {} } },
+        });
+        await expect(
+          agent.request(methods.agent.session.rewind, {
+            sessionId: "s1",
+            cursorId: "cur_1",
+          }),
+        ).resolves.toEqual({});
+        events.push("response");
+        // A rewind without a cursor fails before the handler runs.
+        await expect(
+          agent.request(methods.agent.session.rewind, {
+            sessionId: "s1",
+          } as never),
+        ).rejects.toMatchObject({ code: -32602 });
+      });
+    expect(clientSession).toEqual({ cursors: {}, rewind: {} });
+    expect(events).toEqual(["rewound cur_1", "response"]);
+    expect(rewinds).toEqual([{ sessionId: "s1", cursorId: "cur_1" }]);
+  });
+
+  it("parses the rewind cursor capability and keeps rewind out of the stable entrypoint", () => {
+    expect(
+      unstableZod.zCursorCapabilities.parse({ fork: {}, rewind: {} }),
+    ).toEqual({ fork: {}, rewind: {} });
+    // Without a cursor the Client cannot tell what to remove.
+    expect(() =>
+      unstableZod.zSessionUpdate.parse({ sessionUpdate: "session_rewound" }),
+    ).toThrow();
+
+    expect(stableSdk.methods.agent.session).not.toHaveProperty("rewind");
+    expect(stableZod).not.toHaveProperty("zSessionRewound");
+  });
+});
+
 describe("v1 dispatch order", () => {
   const sessionId = "session-1";
   const chunkUpdate: AnyMessage = {

@@ -1903,6 +1903,7 @@ export type AgentResponse =
         | ListSessionsResponse
         | DeleteSessionResponse
         | ForkSessionResponse
+        | RewindSessionResponse
         | ArchiveSessionResponse
         | UnarchiveSessionResponse
         | SessionStatusResponse
@@ -3355,6 +3356,13 @@ export type QuotaPool = {
    */
   description?: string | null;
   /**
+   * Absolute URL of a page where the user can see the pool's usage or manage its limits,
+   * for example the provider's usage settings.
+   *
+   * Optional. Omitted and `null` are equivalent and mean no page is reported.
+   */
+  url?: string | null;
+  /**
    * Whether the pool can be used now.
    *
    * Optional. Omitted and `null` are equivalent and mean the Agent does not know.
@@ -4061,6 +4069,9 @@ export type DeleteSessionResponse = {
  *
  * Response from forking an existing session.
  *
+ * The new session is active once the Agent responds. The response carries none
+ * of the copied history. A Client that shows it calls `session/resume` with `replayFrom` for the new session.
+ *
  * @experimental
  */
 export type ForkSessionResponse = {
@@ -4084,6 +4095,28 @@ export type ForkSessionResponse = {
    * Later `available_commands_update` notifications replace this list.
    */
   availableCommands?: Array<AvailableCommand>;
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Response from rewinding a session.
+ *
+ * @experimental
+ */
+export type RewindSessionResponse = {
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
@@ -5148,6 +5181,9 @@ export type SessionUpdate =
   | (CursorUpdate & {
       sessionUpdate: "cursor_update";
     })
+  | (SessionRewound & {
+      sessionUpdate: "session_rewound";
+    })
   | (SubagentUpdate & {
       sessionUpdate: "subagent_update";
     })
@@ -6165,6 +6201,13 @@ export type CursorCapabilities = {
    */
   fork?: CursorForkCapabilities | null;
   /**
+   * Permits the Client to rewind the session to this cursor with `session/rewind`.
+   *
+   * Omitted and `null` are equivalent and mean unsupported. An object (including `{}`)
+   * means supported.
+   */
+  rewind?: CursorRewindCapabilities | null;
+  /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
    * Implementations MUST NOT assign meaning to keys they do not recognize.
@@ -6188,6 +6231,32 @@ export type CursorCapabilities = {
  * @experimental
  */
 export type CursorForkCapabilities = {
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Capability to rewind the session to a cursor with `session/rewind`.
+ *
+ * Supplying `{}` advertises support. An omitted or `null` `rewind` does not.
+ * Agents MUST only advertise it to a Client that advertised the
+ * `session.rewind` Client capability.
+ *
+ * @experimental
+ */
+export type CursorRewindCapabilities = {
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
@@ -6408,6 +6477,50 @@ export type CursorUpdate = {
    * MUST NOT assign meaning to keys they do not recognize.
    *
    * See protocol docs: [Metadata Patches](https://agentclientprotocol.com/protocol/v2/draft/extensibility#metadata-patches)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Reports that the Agent rewound the session to a session cursor.
+ *
+ * The Agent MUST send this update for every rewind, on each connection where
+ * the session is active and the Client advertised the `session.rewind` Client
+ * capability. That covers a rewind the Client requested with `session/rewind`
+ * and one the Agent started on its own. For a `session/rewind` request, the
+ * Agent MUST send it before the response.
+ *
+ * A Client that receives it removes every entity after the cursor's position
+ * from its copy of the session.
+ * The rewind invalidates the cursor that the update names and every cursor
+ * anchored to a removed entity. The Agent sends no `cursor_update` for them.
+ * After this update, the Agent MUST NOT send an update for a removed entity.
+ *
+ * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ *
+ * @experimental
+ */
+export type SessionRewound = {
+  /**
+   * The cursor that names the rewind point. The Agent removed the session's
+   * history after this cursor's position.
+   *
+   * The cursor does not need to advertise `capabilities.rewind` when the Agent
+   * started the rewind on its own.
+   */
+  cursorId: CursorId;
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
    */
   _meta?: {
     [key: string]: unknown;
@@ -6777,6 +6890,7 @@ export type ClientRequest = {
     | ListSessionsRequest
     | DeleteSessionRequest
     | ForkSessionRequest
+    | RewindSessionRequest
     | ArchiveSessionRequest
     | UnarchiveSessionRequest
     | SessionStatusRequest
@@ -7021,6 +7135,13 @@ export type ClientSessionCapabilities = {
    */
   commands?: CommandsCapabilities | null;
   /**
+   * Support for `session_rewound` session updates.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Client does not advertise support.
+   * Supplying `{}` means the Client handles `session_rewound`.
+   */
+  rewind?: SessionRewindCapabilities | null;
+  /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
    * Implementations MUST NOT assign meaning to keys they do not recognize.
@@ -7201,6 +7322,36 @@ export type CommandsCapabilities = {
  * @experimental
  */
 export type CommandsSkillCapabilities = {
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Client support for `session_rewound` session updates.
+ *
+ * Supplying `{}` means the Client removes the rewound history when it receives
+ * `session_rewound`. Agents MUST only send that update to a Client that
+ * advertised this capability. They MUST also only advertise
+ * `capabilities.rewind` on a cursor to such a Client. An Agent SHOULD NOT
+ * rewind a session on its own when the Client did not advertise it.
+ *
+ * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ *
+ * @experimental
+ */
+export type SessionRewindCapabilities = {
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
@@ -7860,8 +8011,8 @@ export type DeleteSessionRequest = {
  *
  * Request parameters for forking an existing session.
  *
- * Creates a new session based on the context of an existing one. The fork can be used
- * for operations like generating summaries without affecting the original session's history.
+ * Creates a new session from the history of an existing one. The source session
+ * does not change.
  *
  * Only available if the Agent supports the `session.fork` capability.
  *
@@ -7944,6 +8095,55 @@ export type ForkSessionRequest = {
    * @experimental
    */
   configOptions?: Array<InitialSessionConfigOption>;
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Request parameters for rewinding a session to a session cursor.
+ *
+ * The Agent removes the session's history after the cursor's position. The
+ * session keeps its ID and the history before that position. A rewind starts
+ * no work and does not restore files.
+ *
+ * If foreground work is running on the session, the Agent MUST cancel it as if
+ * `session/cancel` had been called, and then rewind. The Agent MUST stop
+ * background work that the removed history started.
+ *
+ * The Agent MUST send a `session_rewound` update before it responds.
+ *
+ * This method has no Agent capability. An Agent that supports it advertises
+ * `capabilities.rewind` on its cursors.
+ *
+ * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ *
+ * @experimental
+ */
+export type RewindSessionRequest = {
+  /**
+   * The ID of the session to rewind.
+   */
+  sessionId: SessionId;
+  /**
+   * The session cursor to rewind to.
+   *
+   * Clients MUST only send the ID of a cursor that the Agent announced on this
+   * session and that currently advertises `capabilities.rewind`. The Agent
+   * rejects any other ID with `-32602`.
+   */
+  cursorId: CursorId;
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.

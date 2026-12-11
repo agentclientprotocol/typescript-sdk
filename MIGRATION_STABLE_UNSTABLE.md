@@ -124,6 +124,8 @@ of APIs that require `/unstable` include:
 - Session cursors: the `cursor_update` session update, `cursorId` on
   `session/fork`, and `CursorAnchor` with its guards. V1 also has the
   `session.cursors` client capability. V2 needs no capability.
+- Session rewind: `session/rewind`, the `session_rewound` session update, the
+  `rewind` capability on cursors, and the `session.rewind` client capability.
 - Quota: `quota/status`, the `quota/status_update` notification, the agent
   `quota` capability, and the `-32003` (Quota exceeded) error code with its
   data.
