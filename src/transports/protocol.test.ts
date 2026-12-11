@@ -16,7 +16,7 @@ import {
 
 import type { AnyMessage } from "../core/jsonrpc.js";
 
-type SchemaDef = {
+type SchemaDefinition = {
   "x-side"?: string;
   "x-method"?: string;
   required?: string[];
@@ -31,7 +31,7 @@ describe("protocol transport helpers", () => {
   });
 
   it.each(["v1", "v2"])(
-    "requires a session header exactly for %s methods whose params require sessionId",
+    "requires a session ID for exactly the %s Agent methods whose params require one",
     (version) => {
       const schema = JSON.parse(
         readFileSync(
@@ -41,19 +41,21 @@ describe("protocol transport helpers", () => {
           ),
           "utf8",
         ),
-      ) as { $defs: Record<string, SchemaDef> };
-      for (const [name, def] of Object.entries(schema.$defs)) {
+      ) as { $defs: Record<string, SchemaDefinition> };
+      for (const [name, definition] of Object.entries(schema.$defs)) {
+        const method = definition["x-method"];
+        // Responses carry `x-method` too. Only requests and notifications
+        // have params.
         if (
-          def["x-side"] !== "agent" ||
-          !def["x-method"] ||
+          definition["x-side"] !== "agent" ||
+          !method ||
           name.endsWith("Response")
         ) {
           continue;
         }
-        expect(
-          methodRequiresSessionHeader(def["x-method"]),
-          def["x-method"],
-        ).toBe(def.required?.includes("sessionId") ?? false);
+        expect(methodRequiresSessionHeader(method), method).toBe(
+          definition.required?.includes("sessionId") ?? false,
+        );
       }
     },
   );

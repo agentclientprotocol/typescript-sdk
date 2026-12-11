@@ -8,8 +8,10 @@ export const HEADER_SESSION_ID = "Acp-Session-Id";
 export const EVENT_STREAM_MIME_TYPE = "text/event-stream";
 export const JSON_MIME_TYPE = "application/json";
 
-// The Agent methods whose params require `sessionId` in v1 or v2.
-// `session/options` is not listed: its `sessionId` is optional.
+// Methods that need a session ID, sent as the `Acp-Session-Id` header or as
+// `params.sessionId`. These are the Agent methods whose params require
+// `sessionId` in v1 or v2. `session/options` is not one of them, because its
+// `sessionId` is optional.
 const SESSION_SCOPED_METHODS = new Set<string>([
   AGENT_METHODS.session_archive,
   AGENT_METHODS.session_cancel,

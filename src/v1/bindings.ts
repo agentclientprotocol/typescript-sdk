@@ -1393,22 +1393,26 @@ export type AgentRequestHandlersByMethod = {
    *
    * Remove the session's history after the position of the cursor that
    * `cursorId` names. The session keeps its ID and the history before that
-   * position. A rewind starts no work and does not restore files. Throw
-   * `-32602` for a `cursorId` the Agent did not announce on this session, no
-   * longer accepts, or whose `capabilities` do not include `rewind`.
+   * position. A rewind starts no work and does not restore files.
    *
-   * If a prompt turn is running on the session, cancel it as for
-   * `session/cancel`, and then rewind. Stop background work that the removed
-   * history started.
+   * Throw `-32602` (Invalid params) for a `cursorId` that you did not announce
+   * on this session, that you no longer accept, or whose `capabilities` do
+   * not include `rewind`.
    *
-   * Send a `session_rewound` update before you respond. The cursor it names
-   * and every cursor anchored to a removed entity are then no longer valid.
-   * Send no update for a removed entity after it.
+   * If a prompt turn is running on the session, cancel it as if
+   * `session/cancel` had arrived, and then rewind. Stop background work that
+   * the removed history started.
+   *
+   * Send a `session_rewound` update before you respond, on each connection
+   * where the session is active. It invalidates the cursor it names and every
+   * cursor anchored to a removed entity. Send no `cursor_update` for those
+   * cursors, and no update for a removed entity.
    *
    * Advertise `capabilities.rewind` on a cursor, and send `session_rewound`,
    * only to a Client that advertises the `session.rewind` capability. When
    * you rewind a session on your own, for example for an undo command, send
-   * the same update. Avoid doing that for a Client without the capability.
+   * the same update. Avoid rewinding on your own for a Client without the
+   * capability.
    */
   [schema.AGENT_METHODS.session_rewind]: AgentRequestHandler<
     schema.RewindSessionRequest,
