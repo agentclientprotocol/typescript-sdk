@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { AGENT_METHODS } from "../v1/unstable/schema/index.js";
@@ -14,6 +16,12 @@ import {
 
 import type { AnyMessage } from "../core/jsonrpc.js";
 
+type SchemaDef = {
+  "x-side"?: string;
+  "x-method"?: string;
+  required?: string[];
+};
+
 describe("protocol transport helpers", () => {
   it("exports HTTP transport constants", () => {
     expect(HEADER_CONNECTION_ID).toBe("Acp-Connection-Id");
@@ -22,36 +30,33 @@ describe("protocol transport helpers", () => {
     expect(JSON_MIME_TYPE).toBe("application/json");
   });
 
-  it("requires a session header for existing-session methods", () => {
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_cancel)).toBe(
-      true,
-    );
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_close)).toBe(true);
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_delete)).toBe(
-      true,
-    );
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_fork)).toBe(true);
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_load)).toBe(true);
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_prompt)).toBe(
-      true,
-    );
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_resume)).toBe(
-      true,
-    );
-    expect(
-      methodRequiresSessionHeader(AGENT_METHODS.session_set_config_option),
-    ).toBe(true);
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_set_mode)).toBe(
-      true,
-    );
-    expect(methodRequiresSessionHeader("session/set_model")).toBe(true);
-  });
-
-  it("does not require a session header for connection-level methods", () => {
-    expect(methodRequiresSessionHeader(AGENT_METHODS.initialize)).toBe(false);
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_new)).toBe(false);
-    expect(methodRequiresSessionHeader(AGENT_METHODS.session_list)).toBe(false);
-  });
+  it.each(["v1", "v2"])(
+    "requires a session header exactly for %s methods whose params require sessionId",
+    (version) => {
+      const schema = JSON.parse(
+        readFileSync(
+          new URL(
+            `../../schema/${version}/schema.unstable.json`,
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ) as { $defs: Record<string, SchemaDef> };
+      for (const [name, def] of Object.entries(schema.$defs)) {
+        if (
+          def["x-side"] !== "agent" ||
+          !def["x-method"] ||
+          name.endsWith("Response")
+        ) {
+          continue;
+        }
+        expect(
+          methodRequiresSessionHeader(def["x-method"]),
+          def["x-method"],
+        ).toBe(def.required?.includes("sessionId") ?? false);
+      }
+    },
+  );
 
   it("extracts a top-level string session ID from params", () => {
     expect(sessionIdFromParams({ sessionId: "session-1" })).toBe("session-1");
