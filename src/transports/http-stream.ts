@@ -1,4 +1,4 @@
-import { isRecord, isResponseMessage } from "../core/jsonrpc.js";
+import { isRecord, isResponseMessage, RequestError } from "../core/jsonrpc.js";
 import { AGENT_METHODS } from "../v1/unstable/schema/index.js";
 import {
   EVENT_STREAM_MIME_TYPE,
@@ -11,12 +11,12 @@ import {
   sessionIdFromResponseResult,
 } from "./protocol.js";
 import { MemoryAcpCookieStore } from "./cookie-store.js";
-import { parseSseStream } from "./sse.js";
 import {
   MessageBuffer,
   MessageTooLargeError,
   resolveMaxMessageBytes,
 } from "../core/stream-limits.js";
+import { parseSseStream, parseSseEvents, SseProtocolError } from "./sse.js";
 
 import type { AcpCookieStore } from "./cookie-store.js";
 import type { AnyMessage, AnyRequest, JsonRpcId } from "../core/jsonrpc.js";
@@ -29,9 +29,22 @@ interface SseLifecycle {
   readonly onClose?: () => void;
 }
 
-interface SessionSse {
+export interface HttpReconnectOptions {
+  readonly maxRetries?: number;
+  readonly initialDelayMs?: number;
+  readonly maxDelayMs?: number;
+}
+
+/** Where an SSE stream resumes from when it reconnects. */
+interface SseCursor {
+  cursor?: string;
+}
+
+interface SessionSse extends SseCursor {
   readonly ready: Promise<void>;
   readonly abortController: AbortController;
+  /** Settles once the stream has stopped reading and reconnecting. */
+  task?: Promise<void>;
 }
 
 interface PendingSessionRequest {
@@ -90,6 +103,8 @@ const CLOSE_TIMEOUT_MS = 10_000;
 const MAX_HTTP_ERROR_BODY_BYTES = 8 * 1024;
 
 export interface HttpStreamOptions {
+  /** Opt-in GET recovery. Requires backend cursor replay; POSTs are never retried. */
+  readonly reconnect?: boolean | HttpReconnectOptions;
   /** Fetch implementation to use. Defaults to `globalThis.fetch`. */
   readonly fetch?: typeof globalThis.fetch;
   /** Headers to include on every HTTP/SSE request. */
@@ -147,11 +162,12 @@ export {
  * the DELETE fails, the close or abort that sent it rejects, as does an abort
  * that waited for that close; closing again resolves.
  *
- * ACP v1 reconnect creates a new transport connection; callers should save the
- * ACP `sessionId`, create a new stream with the same auth headers/cookie store,
+ * Without opt-in GET recovery, reconnect creates a new transport connection;
+ * callers should save the ACP `sessionId`, create a new stream with the same
+ * auth headers/cookie store,
  * call `initialize`, verify `agentCapabilities.loadSession`, then call
  * `session/load`. Agents must authorize `session/load`, and ACP v1 does not
- * replay in-flight transport messages emitted while disconnected.
+ * replay in-flight transport messages emitted while disconnected by default.
  *
  * Failures scoped to a single session do not tear down the shared transport.
  * If a session's SSE stream or POST is rejected with HTTP 409, that session's
@@ -185,6 +201,7 @@ class HttpStreamTransport {
   private readonly cookieStore: AcpCookieStore;
   private readonly ownsCookieStore: boolean;
   private readonly abortController = new AbortController();
+  private readonly reconnect: Required<HttpReconnectOptions> | undefined;
   private readonly knownSessions = new Set<string>();
   private readonly sessionSse = new Map<string, SessionSse>();
   private readonly pendingResponseSessions = new Map<string, string>();
@@ -193,6 +210,10 @@ class HttpStreamTransport {
     PendingSessionRequest
   >();
   private readonly sessionErrors = new Map<string, HttpResponseError>();
+  /** Session-less requests whose responses the connection stream delivers. */
+  private readonly pendingConnectionRequests = new Map<string, JsonRpcId>();
+  /** Set once the connection stream is lost while session streams carry on. */
+  private connectionSseError: RequestError | undefined;
   /** Tail of each lane that still has messages queued or in flight. */
   private readonly writeLanes = new Map<WriteLaneKey, Promise<void>>();
   /** Lane of each outbound request that has not finished its POST yet. */
@@ -223,6 +244,7 @@ class HttpStreamTransport {
   ) {
     this.maxMessageBytes = resolveMaxMessageBytes(options.maxMessageBytes);
     this.fetchImpl = resolveFetch(options.fetch);
+    this.reconnect = resolveReconnect(options.reconnect);
     this.headers = options.headers ?? {};
     this.cookiePolicy = options.cookies ?? "include";
     this.cookieStore = options.cookieStore ?? new MemoryAcpCookieStore();
@@ -445,12 +467,42 @@ class HttpStreamTransport {
       return;
     }
 
+    if (this.reconnect && !sessionId && queued.kind === "request") {
+      if (this.connectionSseError) {
+        this.enqueue({
+          jsonrpc: "2.0",
+          id: queued.id,
+          ...this.connectionSseError.toResult(),
+        });
+        return;
+      }
+
+      const key = messageIdKey(queued.id);
+      if (key) {
+        this.pendingConnectionRequests.set(key, queued.id);
+      }
+    }
+
     if (sessionId) {
       if (
         queued.kind !== "response" &&
         SESSION_REATTACH_METHODS.has(queued.method)
       ) {
         this.sessionErrors.delete(sessionId);
+      }
+
+      if (
+        this.reconnect &&
+        queued.kind !== "response" &&
+        queued.method === AGENT_METHODS.session_load
+      ) {
+        // A load replays the session from the start, so its stream is reopened
+        // without the previous stream's cursor.
+        const previous = this.sessionSse.get(sessionId);
+        previous?.abortController.abort();
+        await previous?.task;
+        this.knownSessions.delete(sessionId);
+        this.throwIfClosed();
       }
 
       try {
@@ -657,7 +709,7 @@ class HttpStreamTransport {
     this.knownSessions.add(sessionId);
     this.sessionSse.set(sessionId, entry);
 
-    void this.openSse(
+    entry.task = this.openSse(
       {
         [HEADER_CONNECTION_ID]: connectionId,
         [HEADER_SESSION_ID]: sessionId,
@@ -687,6 +739,7 @@ class HttpStreamTransport {
           });
         },
       },
+      entry,
     );
 
     return ready;
@@ -696,58 +749,131 @@ class HttpStreamTransport {
     headers: Record<string, string>,
     signal: AbortSignal,
     lifecycle: SseLifecycle = {},
+    state: SseCursor = {},
   ): Promise<void> {
     const streamSessionId = headers[HEADER_SESSION_ID];
+    let retries = 0;
 
     try {
-      const response = await this.fetchRequest({
-        method: "GET",
-        headers: {
-          Accept: EVENT_STREAM_MIME_TYPE,
-          ...headers,
-        },
-        signal,
-      });
+      while (!signal.aborted) {
+        try {
+          const response = await this.fetchRequest({
+            method: "GET",
+            headers: {
+              Accept: EVENT_STREAM_MIME_TYPE,
+              ...headers,
+              ...(streamSessionId && state.cursor
+                ? { "Last-Event-ID": state.cursor }
+                : {}),
+            },
+            signal,
+          });
 
-      if (!response.ok) {
-        throw await httpError(
-          "ACP SSE connection failed",
-          response,
-          this.maxMessageBytes,
-        );
-      }
+          if (signal.aborted) {
+            await response.body?.cancel().catch(() => undefined);
+            return;
+          }
 
-      if (!response.body) {
-        throw new Error("ACP SSE response missing body");
-      }
+          if (!response.ok) {
+            throw await httpError(
+              "ACP SSE connection failed",
+              response,
+              this.maxMessageBytes,
+            );
+          }
 
-      lifecycle.onOpen?.();
+          if (!response.body) {
+            throw new SseProtocolError("ACP SSE response missing body");
+          }
 
-      for await (const message of parseSseStream(
-        response.body,
-        this.maxMessageBytes,
-      )) {
-        if (this.isClosed || signal.aborted) {
+          lifecycle.onOpen?.();
+
+          if (this.reconnect) {
+            for await (const event of parseSseEvents(
+              response.body,
+              signal,
+              this.maxMessageBytes,
+            )) {
+              if (this.isClosed || signal.aborted) {
+                return;
+              }
+
+              // Nothing reads inbound messages once `readable` is cancelled.
+              if (this.isReadableCancelled) {
+                continue;
+              }
+
+              if (
+                event.message &&
+                !this.acceptSseMessage(event.message, streamSessionId)
+              ) {
+                return;
+              }
+
+              // A checkpoint is ordered with messages by the backend's lease.
+              // Commit only after successful acceptance, never after a failed enqueue.
+              const progressed =
+                event.id !== undefined
+                  ? event.id !== state.cursor
+                  : event.message !== undefined;
+              if (event.id !== undefined) {
+                state.cursor = event.id;
+              }
+              if (progressed) {
+                retries = 0;
+              }
+            }
+
+            if (signal.aborted) {
+              return;
+            }
+            throw new Error("ACP SSE stream closed unexpectedly");
+          }
+
+          for await (const message of parseSseStream(
+            response.body,
+            this.maxMessageBytes,
+          )) {
+            if (this.isClosed || signal.aborted) {
+              return;
+            }
+
+            // Nothing reads inbound messages once `readable` is cancelled.
+            if (this.isReadableCancelled) {
+              continue;
+            }
+
+            if (!this.acceptSseMessage(message, streamSessionId)) {
+              return;
+            }
+          }
+
+          if (!signal.aborted) {
+            this.handleSseEof(streamSessionId);
+          }
           return;
+        } catch (error) {
+          if (this.isClosed || signal.aborted) {
+            return;
+          }
+
+          if (
+            !this.reconnect ||
+            error instanceof SseProtocolError ||
+            error instanceof MessageTooLargeError ||
+            (error instanceof HttpResponseError && error.status !== 503) ||
+            retries >= this.reconnect.maxRetries
+          ) {
+            throw error;
+          }
+
+          const delay = Math.min(
+            this.reconnect.maxDelayMs,
+            this.reconnect.initialDelayMs * 2 ** Math.min(retries, 30),
+          );
+          retries++;
+          await waitForRetry(delay, signal);
         }
-
-        // Nothing reads inbound messages once `readable` is cancelled.
-        if (this.isReadableCancelled) {
-          continue;
-        }
-
-        const sessionId = sessionIdFromResponseResult(message);
-        if (sessionId) {
-          void this.openSessionSse(sessionId).catch(() => {});
-        }
-
-        this.trackServerRequestRoute(message, headers[HEADER_SESSION_ID]);
-        this.trackInboundResponse(message);
-        this.enqueue(message);
-      }
-
-      if (!signal.aborted) {
-        this.handleSseEof(streamSessionId);
       }
     } catch (error) {
       if (this.isClosed || signal.aborted) {
@@ -755,6 +881,24 @@ class HttpStreamTransport {
       }
 
       lifecycle.onError?.(error);
+      if (this.reconnect && !streamSessionId && this.sessionSse.size > 0) {
+        // The connection reader has no replay guarantee. Fail its requests,
+        // but allow independent session readers and their pending RPCs to finish.
+        this.connectionSseError = RequestError.internalError(
+          { details: error instanceof Error ? error.message : String(error) },
+          "ACP connection SSE stream unavailable",
+        );
+        for (const id of this.pendingConnectionRequests.values()) {
+          this.enqueue({
+            jsonrpc: "2.0",
+            id,
+            ...this.connectionSseError.toResult(),
+          });
+        }
+        this.pendingConnectionRequests.clear();
+        return;
+      }
+
       if (streamSessionId && isSessionConflict(error)) {
         this.failSession(streamSessionId, error);
       } else {
@@ -763,6 +907,26 @@ class HttpStreamTransport {
     } finally {
       lifecycle.onClose?.();
     }
+  }
+
+  /** Returns whether the message was handed to `readable`. */
+  private acceptSseMessage(
+    message: AnyMessage,
+    streamSessionId: string | undefined,
+  ): boolean {
+    if (!this.enqueue(message)) {
+      return false;
+    }
+
+    this.trackServerRequestRoute(message, streamSessionId);
+    this.trackInboundResponse(message);
+
+    const sessionId = sessionIdFromResponseResult(message);
+    if (sessionId) {
+      void this.openSessionSse(sessionId).catch(() => {});
+    }
+
+    return true;
   }
 
   private handleSseEof(streamSessionId: string | undefined): void {
@@ -806,6 +970,7 @@ class HttpStreamTransport {
     const key = messageIdKey(message.id);
     if (key) {
       this.pendingSessionRequests.delete(key);
+      this.pendingConnectionRequests.delete(key);
     }
   }
 
@@ -893,6 +1058,12 @@ class HttpStreamTransport {
   private createRequestHeaders(headers: HeadersInit | undefined): Headers {
     const requestHeaders = new Headers(this.headers);
     const transportHeaders = new Headers(headers);
+    if (
+      this.reconnect &&
+      transportHeaders.get("Accept") === EVENT_STREAM_MIME_TYPE
+    ) {
+      requestHeaders.delete("Last-Event-ID");
+    }
 
     transportHeaders.forEach((value, key) => {
       requestHeaders.set(key, value);
@@ -1023,16 +1194,23 @@ class HttpStreamTransport {
     }
   }
 
-  private enqueue(message: AnyMessage): void {
+  /** Returns false once the transport can no longer deliver messages. */
+  private enqueue(message: AnyMessage): boolean {
     // Enqueueing on a cancelled readable throws, and nothing would read it.
     if (this.isReadableCancelled) {
-      return;
+      return true;
+    }
+
+    if (this.isClosed || !this.readableController) {
+      return false;
     }
 
     try {
-      this.readableController?.enqueue(message);
+      this.readableController.enqueue(message);
+      return true;
     } catch (error) {
       this.errorReadable(error);
+      return false;
     }
   }
 
@@ -1171,12 +1349,25 @@ class HttpResponseError extends Error {
   }
 }
 
+/** An HTTP error response from the server, with its `code` when it has one. */
+export class AcpHttpStreamError extends HttpResponseError {
+  constructor(
+    message: string,
+    status: number,
+    body: string,
+    readonly code?: string | number,
+  ) {
+    super(message, status, body);
+    this.name = "AcpHttpStreamError";
+  }
+}
+
 async function httpError(
   prefix: string,
   response: Response,
   maxMessageBytes: number,
   options: { truncate?: boolean } = {},
-): Promise<Error> {
+): Promise<AcpHttpStreamError> {
   let text = "";
   try {
     text = await readResponseText(response, maxMessageBytes, options);
@@ -1186,17 +1377,60 @@ async function httpError(
     }
   }
 
-  if (text) {
-    return new HttpResponseError(
-      `${prefix}: ${response.status} ${response.statusText}: ${text}`,
-      response.status,
-      text,
-    );
+  let code: string | number | undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed)) {
+      const candidate =
+        parsed.code ?? (isRecord(parsed.error) ? parsed.error.code : undefined);
+      if (typeof candidate === "string" || typeof candidate === "number") {
+        code = candidate;
+      }
+    }
+  } catch {
+    // Non-JSON error bodies are preserved verbatim.
   }
 
-  return new HttpResponseError(
-    `${prefix}: ${response.status} ${response.statusText}`,
+  return new AcpHttpStreamError(
+    `${prefix}: ${response.status} ${response.statusText}${text ? `: ${text}` : ""}`,
     response.status,
     text,
+    code,
   );
+}
+
+function resolveReconnect(
+  option: HttpStreamOptions["reconnect"],
+): Required<HttpReconnectOptions> | undefined {
+  if (option === undefined || option === false) {
+    return undefined;
+  }
+
+  const config = option === true ? {} : option;
+  const result = {
+    maxRetries: config.maxRetries ?? 5,
+    initialDelayMs: config.initialDelayMs ?? 250,
+    maxDelayMs: config.maxDelayMs ?? 5_000,
+  };
+  for (const [key, value] of Object.entries(result)) {
+    if (!Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
+      throw new RangeError(`Invalid HTTP reconnect ${key}`);
+    }
+  }
+  return result;
+}
+
+function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener("abort", finish, { once: true });
+    if (signal.aborted) {
+      finish();
+    }
+  });
 }
