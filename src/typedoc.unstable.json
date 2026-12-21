@@ -1,7 +1,7 @@
 {
   "$schema": "https://typedoc.org/schema.json",
   "extends": ["./typedoc.json"],
-  "name": "ACP v1 TypeScript SDK — UNSTABLE",
+  "name": "ACP v1 TypeScript SDK (unstable features)",
   "entryPoints": ["./v1/unstable/acp.ts"],
   "out": "./docs/unstable",
   "readme": "../MIGRATION_STABLE_UNSTABLE.md",

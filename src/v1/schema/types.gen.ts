@@ -1478,6 +1478,7 @@ export type AgentResponse =
         | LoadSessionResponse
         | ListSessionsResponse
         | DeleteSessionResponse
+        | SessionOptionsResponse
         | SetSessionTitleResponse
         | ResumeSessionResponse
         | CloseSessionResponse
@@ -1699,6 +1700,14 @@ export type SessionCapabilities = {
    */
   systemPrompt?: SessionSystemPromptCapabilities | null;
   /**
+   * Whether the Agent supports `session/options`.
+   *
+   * Optional. Omitted or `null` both mean the Agent does not advertise support.
+   * Supplying `{}` means the Agent supports `session/options` and accepts initial
+   * config option values on session setup requests.
+   */
+  options?: SessionOptionsCapabilities | null;
+  /**
    * Whether the Agent supports `session/set_title`.
    *
    * Optional. Omitted or `null` both mean the Agent does not advertise support.
@@ -1850,6 +1859,27 @@ export type SessionSystemPromptModeCapabilities = {
  * instructions with the client-provided system prompt.
  */
 export type SessionSystemPromptOverrideCapabilities = {
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Capabilities for the `session/options` method.
+ *
+ * Supplying `{}` means the Agent supports `session/options` and accepts initial config
+ * option values on session setup requests.
+ *
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/session-config-options#checking-support)
+ */
+export type SessionOptionsCapabilities = {
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -2596,6 +2626,43 @@ export type SessionInfo = {
  * Response from deleting a session.
  */
 export type DeleteSessionResponse = {
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Response from `session/options`.
+ *
+ * The response is a snapshot. The options a session actually starts with are the ones
+ * in the session setup response.
+ *
+ * Agents MUST NOT return `type: "boolean"` options unless the Client advertised
+ * `clientCapabilities.session.configOptions.boolean`.
+ *
+ * See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options)
+ */
+export type SessionOptionsResponse = {
+  /**
+   * The mode state the session would start with, if the Agent supports modes.
+   *
+   * See protocol docs: [Session Modes](https://agentclientprotocol.com/protocol/v1/session-modes)
+   */
+  modes?: SessionModeState | null;
+  /**
+   * The config options the session would start with. They follow the same rules as
+   * `configOptions` in the `session/new` response.
+   *
+   * Optional. Omitted, `null`, or empty means no config options are advertised.
+   */
+  configOptions?: Array<SessionConfigOption> | null;
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -3951,6 +4018,7 @@ export type ClientRequest = {
     | LoadSessionRequest
     | ListSessionsRequest
     | DeleteSessionRequest
+    | SessionOptionsRequest
     | SetSessionTitleRequest
     | ResumeSessionRequest
     | CloseSessionRequest
@@ -4415,6 +4483,27 @@ export type NewSessionRequest = {
    */
   systemPrompt?: SystemPrompt | null;
   /**
+   * Initial values for the new session's configuration options.
+   *
+   * Clients MUST NOT send `configOptions` unless the Agent advertises
+   * `sessionCapabilities.options`. When they include the field, they MUST send an
+   * array. Omit it or send `[]` to use the Agent's defaults for the new session.
+   *
+   * The Agent applies the entries in order, as if the Client had called
+   * `session/set_config_option` once per entry after setup.
+   *
+   * The Agent MUST reject the request with `-32602` (Invalid params) if an entry does not
+   * match the schema or two entries have the same `configId`. It MUST ignore an entry if
+   * the `configId` is unknown, the `type` does not match the option, or the option does
+   * not accept the value at that point.
+   *
+   * The Agent MUST return the values the session actually has in `configOptions` in the
+   * response. It SHOULD NOT send `config_option_update` notifications for these entries.
+   * It SHOULD NOT send other `session/update` notifications caused by these entries
+   * before it responds.
+   */
+  configOptions?: Array<InitialSessionConfigOption>;
+  /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
    * these keys.
@@ -4605,6 +4694,50 @@ export type SystemPrompt = {
 export type SystemPromptMode = "append" | "override" | string;
 
 /**
+ * An initial value for a config option, sent in `configOptions` on a session setup request.
+ *
+ * An entry has the parameters of `session/set_config_option` without `sessionId`. The Agent
+ * MUST ignore an entry with an unknown `configId`, a `type` that does not match the option,
+ * or a value that is not allowed. Unlike `session/set_config_option`, it does not reject the
+ * request.
+ *
+ * Clients MUST NOT send `type: "boolean"` entries unless they advertised
+ * `clientCapabilities.session.configOptions.boolean`.
+ *
+ * See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v1/session-config-options#initial-values)
+ */
+export type InitialSessionConfigOption = (
+  | {
+      type: "boolean";
+      /**
+       * The boolean value.
+       */
+      value: boolean;
+    }
+  | {
+      /**
+       * The value ID.
+       */
+      value: SessionConfigValueId;
+    }
+) & {
+  /**
+   * The ID of the configuration option to set.
+   */
+  configId: SessionConfigId;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
  * Request parameters for loading an existing session.
  *
  * Only available if the Agent supports the `loadSession` capability.
@@ -4643,6 +4776,25 @@ export type LoadSessionRequest = {
    * when the session was created.
    */
   systemPrompt?: SystemPrompt | null;
+  /**
+   * Initial values for the loaded session's configuration options.
+   *
+   * Clients MUST NOT send `configOptions` unless the Agent advertises
+   * `sessionCapabilities.options`. When they include the field, they MUST send an
+   * array. Omit it or send `[]` to use the session's restored values.
+   *
+   * The Agent applies the entries in order, as if the Client had called
+   * `session/set_config_option` once per entry after setup.
+   *
+   * The Agent MUST reject the request with `-32602` (Invalid params) if an entry does not
+   * match the schema or two entries have the same `configId`. It MUST ignore an entry if
+   * the `configId` is unknown, the `type` does not match the option, or the option does
+   * not accept the value at that point.
+   *
+   * The Agent MUST return the values the session actually has in `configOptions` in the
+   * response. It SHOULD NOT send `config_option_update` notifications for these entries.
+   */
+  configOptions?: Array<InitialSessionConfigOption>;
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -4691,6 +4843,54 @@ export type DeleteSessionRequest = {
    * The ID of the session to delete.
    */
   sessionId: SessionId;
+  /**
+   * The _meta property is reserved by ACP to allow clients and agents to attach additional
+   * metadata to their interactions. Implementations MUST NOT make assumptions about values at
+   * these keys.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * Request parameters for `session/options`, which returns the config options a session
+ * would start with, without creating or resuming it.
+ *
+ * Only available if the Agent supports the `sessionCapabilities.options` capability.
+ *
+ * When it answers `session/options`, the Agent MUST NOT create or resume a session, send
+ * `session/update` notifications, add an entry to `session/list`, or change an existing
+ * session. It SHOULD NOT connect to MCP servers. It MAY start a process to learn its
+ * options, and the same rules apply to that process.
+ *
+ * See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options)
+ */
+export type SessionOptionsRequest = {
+  /**
+   * The working directory the session would use. Must be an absolute path.
+   */
+  cwd: string;
+  /**
+   * Additional workspace roots the session would use alongside `cwd`.
+   *
+   * If a Client includes `additionalDirectories`, it MUST send an array of absolute
+   * paths. Omit the field or send `[]` to use `cwd` as the only workspace root.
+   */
+  additionalDirectories?: Array<string>;
+  /**
+   * An existing session to get options for.
+   *
+   * Optional. Omitted and `null` are equivalent and mean a new session. When present,
+   * the Agent returns what `session/load` or `session/resume` with the same `cwd` and
+   * `additionalDirectories` would return, with the same `cwd` rules. If the session
+   * does not exist, the Agent MUST respond with `-32002`. Clients MUST NOT send this
+   * unless the Agent supports `session/load` (`loadSession`) or `session/resume`
+   * (`sessionCapabilities.resume`).
+   */
+  sessionId?: SessionId | null;
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at
@@ -4781,6 +4981,25 @@ export type ResumeSessionRequest = {
    * when the session was created.
    */
   systemPrompt?: SystemPrompt | null;
+  /**
+   * Initial values for the resumed session's configuration options.
+   *
+   * Clients MUST NOT send `configOptions` unless the Agent advertises
+   * `sessionCapabilities.options`. When they include the field, they MUST send an
+   * array. Omit it or send `[]` to use the session's restored values.
+   *
+   * The Agent applies the entries in order, as if the Client had called
+   * `session/set_config_option` once per entry after setup.
+   *
+   * The Agent MUST reject the request with `-32602` (Invalid params) if an entry does not
+   * match the schema or two entries have the same `configId`. It MUST ignore an entry if
+   * the `configId` is unknown, the `type` does not match the option, or the option does
+   * not accept the value at that point.
+   *
+   * The Agent MUST return the values the session actually has in `configOptions` in the
+   * response. It SHOULD NOT send `config_option_update` notifications for these entries.
+   */
+  configOptions?: Array<InitialSessionConfigOption>;
   /**
    * The _meta property is reserved by ACP to allow clients and agents to attach additional
    * metadata to their interactions. Implementations MUST NOT make assumptions about values at

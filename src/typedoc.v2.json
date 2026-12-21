@@ -1,7 +1,7 @@
 {
   "$schema": "https://typedoc.org/schema.json",
   "extends": ["./typedoc.json"],
-  "name": "ACP v2 (Preview) TypeScript SDK — EXPERIMENTAL",
+  "name": "Experimental ACP v2 TypeScript SDK (Preview)",
   "entryPoints": ["./v2/stable/acp.ts"],
   "out": "./docs/v2",
   "readme": "none",
@@ -24,6 +24,7 @@
     "v2/schema/types.gen.ts:DiffChange",
     "v2/schema/types.gen.ts:ElicitationPropertySchema",
     "v2/schema/types.gen.ts:IdleStateUpdate",
+    "v2/schema/types.gen.ts:InitialSessionConfigOption",
     "v2/schema/types.gen.ts:McpServer",
     "v2/schema/types.gen.ts:MultiSelectItems",
     "v2/schema/types.gen.ts:PlanUpdateContent",

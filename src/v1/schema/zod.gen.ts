@@ -705,9 +705,8 @@ export const zTitledMultiSelectItems = z.object({
 /**
  * Items for a multi-select (array) property schema.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zMultiSelectItems = preserveCustomPayload(
   z.union([
@@ -752,9 +751,8 @@ export const zMultiSelectPropertySchema = z.object({
  * Single-select enums use `type: "string"` with `enum` or `oneOf` set.
  * Multi-select enums use `type: "array"`.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zElicitationPropertySchema = preserveCustomPayload(
   z.union([
@@ -852,9 +850,8 @@ export const zElicitationUrlMode = z.intersection(
  * either via a form or by directing them to a URL.
  * Elicitations are tied to a session (optionally a tool call) or a request.
  *
- * Custom variants (unknown `mode` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `mode`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zCreateElicitationRequest = preserveCustomPayload(
   z.intersection(
@@ -1069,6 +1066,21 @@ export const zSessionSystemPromptCapabilities = z.object({
 });
 
 /**
+ * Capabilities for the `session/options` method.
+ *
+ * Supplying `{}` means the Agent supports `session/options` and accepts initial config
+ * option values on session setup requests.
+ *
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v1/session-config-options#checking-support)
+ */
+export const zSessionOptionsCapabilities = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Capabilities for the `session/set_title` method.
  *
  * Supplying `{}` means Clients can set session titles.
@@ -1126,6 +1138,10 @@ export const zSessionCapabilities = z.object({
   ),
   systemPrompt: defaultOnError(
     zSessionSystemPromptCapabilities.nullish(),
+    () => undefined,
+  ),
+  options: defaultOnError(
+    zSessionOptionsCapabilities.nullish(),
     () => undefined,
   ),
   title: defaultOnError(zSessionTitleCapabilities.nullish(), () => undefined),
@@ -1633,6 +1649,29 @@ export const zDeleteSessionResponse = z.object({
 });
 
 /**
+ * Response from `session/options`.
+ *
+ * The response is a snapshot. The options a session actually starts with are the ones
+ * in the session setup response.
+ *
+ * Agents MUST NOT return `type: "boolean"` options unless the Client advertised
+ * `clientCapabilities.session.configOptions.boolean`.
+ *
+ * See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options)
+ */
+export const zSessionOptionsResponse = z.object({
+  modes: defaultOnError(zSessionModeState.nullish(), () => undefined),
+  configOptions: defaultOnError(
+    vecSkipError(zSessionConfigOption).nullish(),
+    () => undefined,
+  ),
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Response from setting the title of a session.
  *
  * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles#setting-a-title)
@@ -1784,6 +1823,7 @@ export const zAgentResponse = z.union([
       zLoadSessionResponse,
       zListSessionsResponse,
       zDeleteSessionResponse,
+      zSessionOptionsResponse,
       zSetSessionTitleResponse,
       zResumeSessionResponse,
       zCloseSessionResponse,
@@ -2212,9 +2252,8 @@ export const zErrorStopReason = z.object({
  *
  * An omitted or `null` `stopReason` means not reported.
  *
- * Custom variants (unknown `stopReason` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `stopReason`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zIdleStateUpdate = defaultOnErrorOptionalStringTag(
   preserveCustomPayload(
@@ -2317,9 +2356,8 @@ export const zUnknownStateUpdate = z.object({
  * The parent can message it again, transitioning it back to running.
  * Background activity may still emit other session updates while idle.
  *
- * Custom variants (unknown `state` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `state`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zStateUpdate = preserveCustomPayload(
   z.union([
@@ -2978,6 +3016,42 @@ export const zSystemPrompt = z.object({
 });
 
 /**
+ * An initial value for a config option, sent in `configOptions` on a session setup request.
+ *
+ * An entry has the parameters of `session/set_config_option` without `sessionId`. The Agent
+ * MUST ignore an entry with an unknown `configId`, a `type` that does not match the option,
+ * or a value that is not allowed. Unlike `session/set_config_option`, it does not reject the
+ * request.
+ *
+ * Clients MUST NOT send `type: "boolean"` entries unless they advertised
+ * `clientCapabilities.session.configOptions.boolean`.
+ *
+ * See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v1/session-config-options#initial-values)
+ */
+export const zInitialSessionConfigOption = z.intersection(
+  z.union([
+    z.object({
+      type: z.literal("boolean"),
+      value: z.boolean(),
+    }),
+    untaggedFallback(
+      z.object({
+        value: zSessionConfigValueId,
+      }),
+      "type",
+      { reserved: ["boolean"] },
+    ),
+  ]),
+  z.object({
+    configId: zSessionConfigId,
+    _meta: defaultOnError(
+      z.record(z.string(), z.unknown()).nullish(),
+      () => undefined,
+    ),
+  }),
+);
+
+/**
  * Request parameters for creating a new session.
  *
  * See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v1/session-setup#creating-a-session)
@@ -2990,6 +3064,10 @@ export const zNewSessionRequest = z.object({
   ).optional(),
   mcpServers: defaultOnNull(z.array(zMcpServer), () => []),
   systemPrompt: zSystemPrompt.nullish(),
+  configOptions: defaultOnNull(
+    z.array(zInitialSessionConfigOption),
+    () => [],
+  ).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3012,6 +3090,10 @@ export const zLoadSessionRequest = z.object({
   ).optional(),
   sessionId: zSessionId,
   systemPrompt: zSystemPrompt.nullish(),
+  configOptions: defaultOnNull(
+    z.array(zInitialSessionConfigOption),
+    () => [],
+  ).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3039,6 +3121,32 @@ export const zListSessionsRequest = z.object({
  */
 export const zDeleteSessionRequest = z.object({
   sessionId: zSessionId,
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * Request parameters for `session/options`, which returns the config options a session
+ * would start with, without creating or resuming it.
+ *
+ * Only available if the Agent supports the `sessionCapabilities.options` capability.
+ *
+ * When it answers `session/options`, the Agent MUST NOT create or resume a session, send
+ * `session/update` notifications, add an entry to `session/list`, or change an existing
+ * session. It SHOULD NOT connect to MCP servers. It MAY start a process to learn its
+ * options, and the same rules apply to that process.
+ *
+ * See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options)
+ */
+export const zSessionOptionsRequest = z.object({
+  cwd: z.string(),
+  additionalDirectories: defaultOnNull(
+    z.array(z.string()),
+    () => [],
+  ).optional(),
+  sessionId: zSessionId.nullish(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3084,6 +3192,10 @@ export const zResumeSessionRequest = z.object({
   ).optional(),
   mcpServers: defaultOnNull(z.array(zMcpServer), () => []).optional(),
   systemPrompt: zSystemPrompt.nullish(),
+  configOptions: defaultOnNull(
+    z.array(zInitialSessionConfigOption),
+    () => [],
+  ).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3178,6 +3290,7 @@ export const zClientRequest = z.object({
       zLoadSessionRequest,
       zListSessionsRequest,
       zDeleteSessionRequest,
+      zSessionOptionsRequest,
       zSetSessionTitleRequest,
       zResumeSessionRequest,
       zCloseSessionRequest,
@@ -3353,9 +3466,8 @@ export const zElicitationAcceptAction = z.object({
 /**
  * Response from the client to an elicitation request.
  *
- * Custom variants (unknown `action` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `action`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zCreateElicitationResponse = preserveCustomPayload(
   z.intersection(

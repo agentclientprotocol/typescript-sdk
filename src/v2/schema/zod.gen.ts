@@ -244,9 +244,8 @@ export const zEmbeddedResource = z.object({
  *
  * See protocol docs: [Content](https://agentclientprotocol.com/protocol/v2/content)
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zContentBlock = preserveCustomPayload(
   z.union([
@@ -338,9 +337,8 @@ export const zDiffPathPairChange = z.object({
  * Structured change metadata lets Clients identify affected files and
  * operations without parsing the text patch.
  *
- * Custom variants (unknown `operation` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `operation`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zDiffChange = preserveCustomPayload(
   z.intersection(
@@ -471,9 +469,8 @@ export const zSessionReference = z.object({
  *
  * See protocol docs: [Content](https://agentclientprotocol.com/protocol/v2/tool-calls#content)
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zToolCallContent = preserveCustomPayload(
   z.union([
@@ -633,9 +630,8 @@ export const zCommandPermissionSubject = z.object({
 /**
  * The operation requiring permission.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zRequestPermissionSubject = preserveCustomPayload(
   z.union([
@@ -872,9 +868,8 @@ export const zTitledMultiSelectItems = forbidKeys(
 /**
  * Items for a multi-select (array) property schema.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zMultiSelectItems = preserveCustomPayload(
   z.union([
@@ -919,9 +914,8 @@ export const zMultiSelectPropertySchema = z.object({
  * Single-select enums use `type: "string"` with `enum` or `oneOf` set.
  * Multi-select enums use `type: "array"`.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zElicitationPropertySchema = preserveCustomPayload(
   z.union([
@@ -1032,9 +1026,8 @@ export const zElicitationUrlMode = z.intersection(
  *
  * See protocol docs: [Elicitation](https://agentclientprotocol.com/protocol/v2/elicitation)
  *
- * Custom variants (unknown `mode` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `mode`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zCreateElicitationRequest = preserveCustomPayload(
   z.intersection(
@@ -1290,6 +1283,21 @@ export const zSessionSystemPromptCapabilities = z.object({
 });
 
 /**
+ * Capabilities for the `session/options` method.
+ *
+ * Supplying `{}` means the Agent supports `session/options` and accepts initial config
+ * option values on session setup requests.
+ *
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v2/session-config-options#checking-support)
+ */
+export const zSessionOptionsCapabilities = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
  * Capabilities for the `session/set_title` method.
  *
  * Supplying `{}` means Clients can set session titles.
@@ -1326,6 +1334,10 @@ export const zSessionCapabilities = z.object({
   ),
   systemPrompt: defaultOnError(
     zSessionSystemPromptCapabilities.nullish(),
+    () => undefined,
+  ),
+  options: defaultOnError(
+    zSessionOptionsCapabilities.nullish(),
     () => undefined,
   ),
   title: defaultOnError(zSessionTitleCapabilities.nullish(), () => undefined),
@@ -1440,9 +1452,8 @@ export const zAuthMethodAgent = z.object({
  *
  * The `type` field acts as the discriminator in the serialized JSON form.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zAuthMethod = preserveCustomPayload(
   z.union([
@@ -1656,9 +1667,8 @@ export const zSessionConfigBoolean = z.object({
 /**
  * A session configuration option selector and its current state.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zSessionConfigOption = preserveCustomPayload(
   z.intersection(
@@ -1713,9 +1723,8 @@ export const zTextCommandInput = z.object({
 /**
  * The input specification for a command.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zAvailableCommandInput = preserveCustomPayload(
   z.union([
@@ -1756,9 +1765,8 @@ export const zCommand = z.object({
  *
  * The `type` field acts as the discriminator in the serialized JSON form.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zAvailableCommand = preserveCustomPayload(
   z.union([
@@ -1851,6 +1859,29 @@ export const zListSessionsResponse = z.object({
  * Response from deleting a session.
  */
 export const zDeleteSessionResponse = z.object({
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * Response from `session/options`.
+ *
+ * The response is a snapshot. The options a session actually starts with are the ones
+ * in the session setup response.
+ *
+ * See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v2/session-config-options#querying-options)
+ */
+export const zSessionOptionsResponse = z.object({
+  configOptions: defaultOnError(
+    vecSkipError(zSessionConfigOption).optional(),
+    () => [],
+  ),
+  availableCommands: defaultOnError(
+    vecSkipError(zAvailableCommand).optional(),
+    () => [],
+  ),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -2062,6 +2093,7 @@ export const zAgentResponse = z.union([
       zNewSessionResponse,
       zListSessionsResponse,
       zDeleteSessionResponse,
+      zSessionOptionsResponse,
       zSetSessionTitleResponse,
       zResumeSessionResponse,
       zCloseSessionResponse,
@@ -2215,9 +2247,8 @@ export const zBackgroundSubagent = z.object({
  *
  * See protocol docs: [Background Work](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#background-work)
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zBackgroundWork = preserveCustomPayload(
   z.union([
@@ -2278,9 +2309,8 @@ export const zErrorStopReason = z.object({
  * Repeated or resume snapshots may carry the last stop reason for context.
  * They MUST NOT be counted as new completions or cancellations.
  *
- * Custom variants (unknown `stopReason` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `stopReason`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zIdleStateUpdate = defaultOnErrorOptionalStringTag(
   preserveCustomPayload(
@@ -2437,9 +2467,8 @@ export const zUnknownStateUpdate = z.object({
  *
  * See protocol docs: [Session States](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#session-states)
  *
- * Custom variants (unknown `state` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `state`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zStateUpdate = preserveCustomPayload(
   z.union([
@@ -2674,9 +2703,8 @@ export const zPlanMarkdown = z.object({
 /**
  * Updated content for a plan.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zPlanUpdateContent = preserveCustomPayload(
   z.union([
@@ -3027,9 +3055,8 @@ export const zSessionMessageChunk = z.object({
  *
  * See protocol docs: [Agent Reports Output](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#3-agent-reports-output)
  *
- * Custom variants (unknown `sessionUpdate` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `sessionUpdate`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zSessionUpdate = preserveCustomPayload(
   z.union([
@@ -3496,9 +3523,8 @@ export const zMcpServerStdio = z.object({
  *
  * See protocol docs: [MCP Servers](https://agentclientprotocol.com/protocol/v2/session-setup#mcp-servers)
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zMcpServer = preserveCustomPayload(
   z.union([
@@ -3555,6 +3581,51 @@ export const zSystemPrompt = z.object({
 });
 
 /**
+ * An initial value for a config option, sent in `configOptions` on a session setup request.
+ *
+ * An entry has the parameters of `session/set_config_option` without `sessionId`. The Agent
+ * MUST ignore an entry with an unknown `configId`, a `type` that does not match the option,
+ * or a value that is not allowed. Unlike `session/set_config_option`, it does not reject the
+ * request.
+ *
+ * See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/session-config-options#initial-values)
+ *
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
+ */
+export const zInitialSessionConfigOption = preserveCustomPayload(
+  z.intersection(
+    z.union([
+      z.object({
+        type: z.literal("id"),
+        value: zSessionConfigValueId,
+      }),
+      z.object({
+        type: z.literal("boolean"),
+        value: z.boolean(),
+      }),
+      excludeKnownTags(
+        z.object({
+          type: z.string(),
+          value: z.unknown(),
+        }),
+        "type",
+        ["boolean", "id"],
+      ),
+    ]),
+    z.object({
+      configId: zSessionConfigId,
+      _meta: defaultOnError(
+        z.record(z.string(), z.unknown()).nullish(),
+        () => undefined,
+      ),
+    }),
+  ),
+  "type",
+  ["boolean", "id"],
+);
+
+/**
  * Request parameters for creating a new session.
  *
  * See protocol docs: [Creating a Session](https://agentclientprotocol.com/protocol/v2/session-setup#creating-a-session)
@@ -3567,6 +3638,10 @@ export const zNewSessionRequest = z.object({
   ).optional(),
   mcpServers: defaultOnNull(z.array(zMcpServer), () => []).optional(),
   systemPrompt: zSystemPrompt.nullish(),
+  configOptions: defaultOnNull(
+    z.array(zInitialSessionConfigOption),
+    () => [],
+  ).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3592,6 +3667,32 @@ export const zListSessionsRequest = z.object({
  */
 export const zDeleteSessionRequest = z.object({
   sessionId: zSessionId,
+  _meta: defaultOnError(
+    z.record(z.string(), z.unknown()).nullish(),
+    () => undefined,
+  ),
+});
+
+/**
+ * Request parameters for `session/options`, which returns the config options a session
+ * would start with, without creating or resuming it.
+ *
+ * Only available if the Agent supports the `session.options` capability.
+ *
+ * When it answers `session/options`, the Agent MUST NOT create or resume a session, send
+ * `session/update` notifications, add an entry to `session/list`, or change an existing
+ * session. It SHOULD NOT connect to MCP servers. It MAY start a process to learn its
+ * options, and the same rules apply to that process.
+ *
+ * See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v2/session-config-options#querying-options)
+ */
+export const zSessionOptionsRequest = z.object({
+  cwd: zAbsolutePath,
+  additionalDirectories: defaultOnNull(
+    z.array(zAbsolutePath),
+    () => [],
+  ).optional(),
+  sessionId: zSessionId.nullish(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3635,9 +3736,8 @@ export const zReplayFromStart = z.object({
  *
  * Replay includes the position identified by the cursor.
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zReplayFrom = preserveCustomPayload(
   z.union([
@@ -3674,6 +3774,10 @@ export const zResumeSessionRequest = z.object({
   mcpServers: defaultOnNull(z.array(zMcpServer), () => []).optional(),
   replayFrom: zReplayFrom.nullish(),
   systemPrompt: zSystemPrompt.nullish(),
+  configOptions: defaultOnNull(
+    z.array(zInitialSessionConfigOption),
+    () => [],
+  ).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -3770,9 +3874,8 @@ export const zCancelTerminalRequest = z.object({
  *
  * See protocol docs: [Session Config Options](https://agentclientprotocol.com/protocol/v2/session-config-options#setting-a-config-option)
  *
- * Custom variants (unknown `type` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `type`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zSetSessionConfigOptionRequest = preserveCustomPayload(
   z.intersection(
@@ -3849,6 +3952,7 @@ export const zClientRequest = z.object({
       zNewSessionRequest,
       zListSessionsRequest,
       zDeleteSessionRequest,
+      zSessionOptionsRequest,
       zSetSessionTitleRequest,
       zResumeSessionRequest,
       zCloseSessionRequest,
@@ -3885,9 +3989,8 @@ export const zSelectedPermissionOutcome = z.object({
 /**
  * The outcome of a permission request.
  *
- * Custom variants (unknown `outcome` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `outcome`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zRequestPermissionOutcome = preserveCustomPayload(
   z.union([
@@ -3942,9 +4045,8 @@ export const zElicitationAcceptAction = z.object({
 /**
  * Response from the Client to an elicitation request.
  *
- * Custom variants (unknown `action` values) keep their extra
- * properties exactly as received; unlike known variants, those keys
- * bypass lenient-field salvage and arrive unvalidated.
+ * If the SDK does not recognize `action`, it preserves the variant's
+ * extra fields without validating them. Check those fields before use.
  */
 export const zCreateElicitationResponse = preserveCustomPayload(
   z.intersection(

@@ -328,14 +328,14 @@ export class ClientContext extends AcpContext {
     );
   }
 
-  /**
-   * Creates a builder for starting and observing an ACP session.
-   *
-   * Pass a string for the common case where only `cwd` is needed, or pass a
-   * full `NewSessionRequest` when you need MCP servers, `_meta`, or additional
-   * session fields.
-   */
+  /** Creates a {@link SessionBuilder} for an absolute working directory. */
   buildSession(cwd: string): SessionBuilder;
+  /**
+   * Creates a {@link SessionBuilder} from a full `session/new` request.
+   *
+   * Use this overload to pass MCP servers, `_meta` or initial `configOptions`.
+   * The builder copies the request, including the option values.
+   */
   buildSession(request: schema.NewSessionRequest): SessionBuilder;
   buildSession(
     cwdOrRequest: string | schema.NewSessionRequest,
@@ -592,18 +592,6 @@ class AsyncQueue<T> {
   }
 }
 
-function cloneNewSessionRequest(
-  request: schema.NewSessionRequest,
-): schema.NewSessionRequest {
-  return {
-    ...request,
-    additionalDirectories: request.additionalDirectories
-      ? [...request.additionalDirectories]
-      : undefined,
-    mcpServers: [...request.mcpServers],
-  };
-}
-
 /**
  * Message produced by an `ActiveSession`.
  *
@@ -642,12 +630,31 @@ export type ActiveSessionMessage =
     };
 
 /**
- * Builder for creating an `ActiveSession`.
+ * Builds an {@link ActiveSession} for ACP v1.
  *
- * Start from `ctx.buildSession("/absolute/cwd")` for the common case, or
- * pass a full `NewSessionRequest` to `ctx.buildSession(...)` when the session
- * needs MCP servers, `_meta`, or additional request fields. All paths in ACP
- * payloads should be absolute.
+ * Call {@link ClientContext.buildSession} with an absolute working directory
+ * or a {@link NewSessionRequest}. If the Agent advertises
+ * `agentCapabilities.sessionCapabilities.options`, you can preview the
+ * choices with `methods.agent.session.options` and send initial values in
+ * the order the Agent listed them.
+ *
+ * A choice can become unavailable after the preview. Read
+ * `newSessionResponse.configOptions` on the {@link ActiveSession} to see
+ * which values the Agent applied.
+ *
+ * @example
+ * Start with the model the user selected in a preview. Here `agent` is the
+ * {@link ClientContext} and `init` is the {@link InitializeResponse}.
+ *
+ * ```ts
+ * const request: NewSessionRequest = { cwd: "/workspace", mcpServers: [] };
+ * if (init.agentCapabilities?.sessionCapabilities?.options) {
+ *   request.configOptions = [{ configId: "model", value: "small" }];
+ * }
+ * await agent.buildSession(request).withSession((session) => {
+ *   console.log(session.newSessionResponse.configOptions);
+ * });
+ * ```
  */
 export class SessionBuilder {
   private request: schema.NewSessionRequest;
@@ -656,7 +663,7 @@ export class SessionBuilder {
     private cx: ClientContext,
     request: schema.NewSessionRequest,
   ) {
-    this.request = cloneNewSessionRequest(request);
+    this.request = structuredClone(request);
   }
 
   /** @internal */
@@ -668,20 +675,19 @@ export class SessionBuilder {
   }
 
   /**
-   * Returns the `session/new` request that will be sent.
-   *
-   * The returned object is a defensive copy, so mutating it does not change the
-   * builder.
+   * Returns a copy of the `session/new` request. Editing the copy, including
+   * its nested options, leaves the builder unchanged.
    */
   toRequest(): schema.NewSessionRequest {
-    return cloneNewSessionRequest(this.request);
+    return structuredClone(this.request);
   }
 
   /**
    * Replaces the additional workspace roots for this session.
    *
-   * `additionalDirectories` expand the session's file-system scope without
-   * changing `cwd`. Each path should be absolute.
+   * Use only when the Agent advertises
+   * `agentCapabilities.sessionCapabilities.additionalDirectories`. Pass absolute paths.
+   * The working directory stays the same.
    */
   withAdditionalDirectories(additionalDirectories: string[]): this {
     this.request = {
@@ -788,7 +794,8 @@ export class ActiveSession {
   }
 
   /**
-   * Full response returned by `session/new`.
+   * The original `session/new` response. Its `configOptions` show the values
+   * the Agent applied at startup.
    */
   get newSessionResponse(): schema.NewSessionResponse {
     return this.sessionResponse;
@@ -1089,15 +1096,6 @@ const agentRequestSpecs = {
     schema.ForkSessionRequest,
     schema.ForkSessionResponse
   >(schema.AGENT_METHODS.session_fork, validate.zForkSessionRequest),
-  unstable_rewindSession: requestSpec<
-    schema.RewindSessionRequest,
-    schema.RewindSessionResponse | void,
-    schema.RewindSessionResponse
-  >(
-    schema.AGENT_METHODS.session_rewind,
-    validate.zRewindSessionRequest,
-    emptyObjectResponse,
-  ),
   listSessions: requestSpec<
     schema.ListSessionsRequest,
     schema.ListSessionsResponse
@@ -1133,10 +1131,14 @@ const agentRequestSpecs = {
     schema.SessionStatusRequest,
     schema.SessionStatusResponse
   >(schema.AGENT_METHODS.session_status, validate.zSessionStatusRequest),
-  unstable_sessionOptions: requestSpec<
+  sessionOptions: requestSpec<
     schema.SessionOptionsRequest,
     schema.SessionOptionsResponse
-  >(schema.AGENT_METHODS.session_options, validate.zSessionOptionsRequest),
+  >(
+    schema.AGENT_METHODS.session_options,
+    validate.zSessionOptionsRequest,
+    (response) => validate.zSessionOptionsResponse.parse(response),
+  ),
   setSessionTitle: requestSpec<
     schema.SetSessionTitleRequest,
     schema.SetSessionTitleResponse
@@ -1349,10 +1351,29 @@ export type AgentRequestHandlersByMethod = {
     schema.InitializeRequest,
     schema.InitializeResponse
   >;
+  /**
+   * Creates a session (`session/new`).
+   *
+   * If you advertise `sessionCapabilities.options`, accept initial
+   * `configOptions` on every session setup method you support. Apply them
+   * in order. A model choice, for example, can change the reasoning levels
+   * available for the next option.
+   *
+   * Throw {@link RequestError.invalidParams} for duplicate `configId` values.
+   * Skip unknown options, unavailable values and choices whose type no
+   * longer matches the option. Return the resulting options in the response.
+   * Avoid sending a separate `config_option_update` for these choices.
+   */
   [schema.AGENT_METHODS.session_new]: AgentRequestHandler<
     schema.NewSessionRequest,
     schema.NewSessionResponse
   >;
+  /**
+   * Loads a saved session and replays its history (`session/load`).
+   * Apply initial `configOptions` to the saved settings in request order,
+   * as for `session/new`. Return the resulting options in the response.
+   * When using `/unstable`, skip `token_usage` during replay.
+   */
   [schema.AGENT_METHODS.session_load]: AgentRequestHandler<
     schema.LoadSessionRequest,
     schema.LoadSessionResponse | void
@@ -1381,42 +1402,14 @@ export type AgentRequestHandlersByMethod = {
    *
    * The new session does not inherit the source session's cursors. The
    * response carries none of the copied history. A Client that shows that
-   * history calls `session/load` for the new session, so also advertise
-   * `loadSession`.
+   * history calls `session/load` for the new session. Agents that advertise
+   * `sessionCapabilities.fork` should also advertise `loadSession`. Apply
+   * initial `configOptions` to the copy and return the resulting options.
+   * Leave the source session unchanged.
    */
   [schema.AGENT_METHODS.session_fork]: AgentRequestHandler<
     schema.ForkSessionRequest,
     schema.ForkSessionResponse
-  >;
-  /**
-   * Handles `session/rewind`.
-   *
-   * Remove the session's history after the position of the cursor that
-   * `cursorId` names. The session keeps its ID and the history before that
-   * position. A rewind starts no work and does not restore files.
-   *
-   * Throw `-32602` (Invalid params) for a `cursorId` that you did not announce
-   * on this session, that you no longer accept, or whose `capabilities` do
-   * not include `rewind`.
-   *
-   * If a prompt turn is running on the session, cancel it as if
-   * `session/cancel` had arrived, and then rewind. Stop background work that
-   * the removed history started.
-   *
-   * Send a `session_rewound` update before you respond, on each connection
-   * where the session is active. It invalidates the cursor it names and every
-   * cursor anchored to a removed entity. Send no `cursor_update` for those
-   * cursors, and no update for a removed entity.
-   *
-   * Advertise `capabilities.rewind` on a cursor, and send `session_rewound`,
-   * only to a Client that advertises the `session.rewind` capability. When
-   * you rewind a session on your own, for example for an undo command, send
-   * the same update. Avoid rewinding on your own for a Client without the
-   * capability.
-   */
-  [schema.AGENT_METHODS.session_rewind]: AgentRequestHandler<
-    schema.RewindSessionRequest,
-    schema.RewindSessionResponse | void
   >;
   [schema.AGENT_METHODS.session_list]: AgentRequestHandler<
     schema.ListSessionsRequest,
@@ -1453,15 +1446,18 @@ export type AgentRequestHandlersByMethod = {
     schema.SessionStatusResponse
   >;
   /**
-   * Handles `session/options`. Respond with the modes and config options a
-   * session would start with. With `sessionId`, respond with what
-   * `session/load` or `session/resume` would return for that session.
-   * Clients send `sessionId` only when the agent supports `session/load`,
-   * `session/resume`, or `session/fork`. Before a fork, it is the source
-   * session's ID. It must not create, load, resume, or change a session,
-   * send `session/update` notifications, or add an entry to `session/list`.
-   * The agent may start its runtime to resolve the options, and these rules
-   * still hold for it. An unknown session gets `-32002`.
+   * Previews a session's modes and configuration options (`session/options`).
+   *
+   * Advertise `agentCapabilities.sessionCapabilities.options` to support
+   * both previews and initial values. Include boolean options only if the
+   * Client advertised `clientCapabilities.session.configOptions.boolean`.
+   *
+   * Without a `sessionId`, return the defaults for the requested workspace.
+   * With one, return the saved settings even if the session is inactive.
+   * Throw {@link RequestError.sessionNotFound} for an unknown ID.
+   *
+   * The preview may start a process. Avoid connecting to MCP servers.
+   * Leave sessions and `session/list` unchanged and send no `session/update`.
    */
   [schema.AGENT_METHODS.session_options]: AgentRequestHandler<
     schema.SessionOptionsRequest,
@@ -1488,6 +1484,11 @@ export type AgentRequestHandlersByMethod = {
     schema.SetSessionTitleRequest,
     schema.SetSessionTitleResponse
   >;
+  /**
+   * Resumes a saved session without replaying history (`session/resume`).
+   * Apply initial `configOptions` to the saved settings in request order,
+   * as for `session/new`. Return the resulting options in the response.
+   */
   [schema.AGENT_METHODS.session_resume]: AgentRequestHandler<
     schema.ResumeSessionRequest,
     schema.ResumeSessionResponse
@@ -1636,6 +1637,12 @@ export type ClientNotificationHandlersByMethod = {
    * `planId` you do not hold. A `subagent_update` announces a child session,
    * and the Agent then sends the child's updates and requests with the
    * child's `sessionId`.
+   *
+   * With `/unstable`, advertise `clientCapabilities.session.tokenUsage`
+   * to receive `token_usage` for completed model calls. Reports can arrive
+   * between prompts. The running total in `usage_update.cumulativeUsage`
+   * needs no opt-in. It already includes subagents, so display it without
+   * adding per-call or child counts.
    */
   [schema.CLIENT_METHODS
     .session_update]: ClientNotificationHandler<schema.SessionNotification>;

@@ -27,13 +27,13 @@ v1.
 ## Upgrade checklist
 
 1. Choose the protocol version and feature set you need. If your integration
-   already uses unstable features, select that version's unstable entrypoint;
-   it includes the stable features too.
+   already uses unstable features, select that version's unstable entrypoint.
+   It includes the stable features too.
 2. Update protocol imports together: apps, connections, types, method constants,
    and narrowing helpers should come from the selected entrypoint.
-3. Audit advertised capabilities, registered handlers, and payload fields—not
-   just methods named `unstable_*`. A successful TypeScript build is not enough
-   to establish that an existing integration is stable-only.
+3. Check advertised capabilities, registered handlers and message fields for
+   unstable features. TypeScript can still compile code that sends an
+   unsupported field.
 4. Update JSON schema imports to the versioned paths below, even if you use only
    stable protocol features.
 5. Replace legacy connection classes, implementation interfaces, extension
@@ -99,11 +99,93 @@ v2 features must move their protocol imports to
 import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable";
 ```
 
-Both v2 entrypoints remain experimental: their wire protocol and SDK APIs can
-change incompatibly in any release. Here, "stable" describes the selected schema
-features, not a stability guarantee for v2 itself. Both v2 surfaces keep
-branded unknown variants. ACP does not use JSON-RPC batches, so neither v2
-surface offers a batch API.
+Both v2 entrypoints remain experimental. The protocol and SDK APIs can
+change in any release. Both entrypoints preserve unknown variants received
+from a peer. Neither supports JSON-RPC batches.
+
+## Session options, token counts and rewind
+
+### Session options are stable
+
+You can use `methods.agent.session.options` and initial `configOptions`
+without an `/unstable` import. Check the Agent's `initialize` response first.
+An empty object advertises support for both operations. If the capability
+is missing or `null`, skip the preview and omit initial values.
+
+| Protocol | Agent capability                                | Example initial model choice                        |
+| -------- | ----------------------------------------------- | --------------------------------------------------- |
+| v1       | `agentCapabilities.sessionCapabilities.options` | `{ configId: "model", value: "small" }`             |
+| v2       | `capabilities.session.options`                  | `{ configId: "model", type: "id", value: "small" }` |
+
+1. Preview the options with `agent.request(methods.agent.session.options, { cwd })`.
+   Use the same absolute `cwd` you plan to use for setup. Include
+   `additionalDirectories` only if the Agent advertises that capability.
+   To preview a saved session, include `sessionId` even if it is closed.
+   In v1 this requires support for load, resume or the draft fork method.
+   Avoid polling because the Agent can start a process for each preview.
+2. Send the user's choices in `configOptions` on `session/new`, `session/load`
+   (v1), `session/resume` or the draft `session/fork`. Use the order the Agent
+   listed. For example, choosing a model can change the available reasoning
+   levels. Use each option's `id` (v1) or `configId` (v2) as the `configId`.
+3. Read the resulting options from the response. The Agent skips choices
+   that are no longer available. In v2, replace the preview's commands with
+   `availableCommands` from the response, even if the list is empty or omitted.
+
+For boolean options, send `type: "boolean"` in either version. V1 Clients
+also need to advertise `clientCapabilities.session.configOptions.boolean`.
+V2 requires a `type` on every entry. See the initial value rules for
+[v1](https://agentclientprotocol.com/protocol/v1/session-config-options#initial-values)
+and [v2](https://agentclientprotocol.com/protocol/v2/session-config-options#initial-values).
+
+### Read token counts from session updates
+
+The `/unstable` entrypoints no longer expose `usage` on the v1 prompt
+response or on idle updates. Handle two kinds of `session/update` instead.
+
+- **Newly measured tokens.** Read `usage.totalTokens` on `token_usage`.
+  V1 Clients opt in with `clientCapabilities.session.tokenUsage: {}`. V2
+  needs no opt-in. Reports can arrive between prompts or while a session
+  is idle.
+- **Session total.** Read `cumulativeUsage.totalTokens` on `usage_update`.
+  This count includes subagents and needs no opt-in. If the Agent omits
+  `cumulativeUsage`, keep the previous total. If it sends `null`, clear it.
+  An object replaces the total and its per-model breakdown. A lower total,
+  even zero, means the Agent reset its count. Never add per-call counts,
+  child session totals or earlier totals to it. The separate `used` field
+  counts tokens in the current context window.
+
+If you implement an Agent, report each call once on the session that made
+it. If you only know a running total, send the change since your last
+report. Leave out estimates and skip `token_usage` during replay. Send
+these counts before the v1 prompt response or the v2 idle update.
+
+Agents that report per-call counts should include the running total on
+`usage_update` when work ends. V1 still requires `used` and `size` on this
+update. V2 can send the total alone. See the token usage rules for
+[v1](https://agentclientprotocol.com/protocol/v1/draft/prompt-turn#token-usage-unstable)
+and [v2](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle#token-usage-unstable).
+
+### Use rewind only in the v2 draft
+
+Remove v1 registrations for `session/rewind`, checks for `rewind` on cursors
+and handling of `session_rewound`. V1 still supports cursors and forks.
+
+With `@agentclientprotocol/sdk/experimental/v2/unstable`, advertise
+`capabilities.session.rewind`. Use a cursor the Agent announced for this
+session with `capabilities.rewind`. Send the request with
+`agent.request(methods.agent.session.rewind, { sessionId, cursorId })`.
+
+Apply `session_rewound` when it arrives, even if the Agent initiated it.
+Remove history after the cursor. A `before` anchor also removes the item
+it points to. An `after` anchor keeps it. Discard the named cursor and all
+cursors anchored to removed items. A retry after success returns `-32602`.
+Wait for success before sending an edited prompt. If you use an
+`idempotencyKey`, generate a new one.
+
+A full replay includes only the remaining history. Rebuild cursors from
+`cursor_update` notifications. Do not replay `session_rewound`. Keep your
+cursors on a resume without replay until the Agent invalidates them. See
+[Session rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind).
 
 ## Check shared types, not just method names
 
@@ -114,9 +196,8 @@ of APIs that require `/unstable` include:
 - MCP-over-ACP types and method constants.
 - `systemPrompt` on `session/fork`. On `session/new`, `session/load` (v1), and
   `session/resume` it is stable.
-- Turn `usage` on v1 prompt responses and usage on v2 idle state updates.
-- `session/options`, and `configOptions` on `session/new`, `session/load`
-  (v1), `session/resume`, and `session/fork`.
+- The `token_usage` session update and `cumulativeUsage` on `usage_update`.
+- Initial `configOptions` on `session/fork`.
 - Prompt suggestions: the `prompt_suggestions_update` session update and the
   `session.promptSuggestions` client capability.
 - V2 skills: `skill` command entries, `skill` content blocks, and the
@@ -124,15 +205,15 @@ of APIs that require `/unstable` include:
 - Session cursors: the `cursor_update` session update, `cursorId` on
   `session/fork`, and `CursorAnchor` with its guards. V1 also has the
   `session.cursors` client capability. V2 needs no capability.
-- Session rewind: `session/rewind`, the `session_rewound` session update, the
-  `rewind` capability on cursors, and the `session.rewind` client capability.
+- V2 session rewind includes `session/rewind`, the `session_rewound` session
+  update, the `rewind` capability on cursors and the `session.rewind` Client
+  capability.
 - Quota: `quota/status`, the `quota/status_update` notification, the agent
-  `quota` capability, and the `-32003` (Quota exceeded) error code with its
-  data.
+  `quota` capability, and the `-32003` (Quota exceeded) error code. Its
+  `data` can include `poolId`, `meterId` and `resetsAt`.
 
-Subagent sessions, plan operations, authentication status, session titles, and
-the `speed` config option category are stable in both protocol versions and need
-no `/unstable` import:
+Both protocol versions expose the following features without an `/unstable`
+import.
 
 - Subagents: the `subagent_update`, `session_message`, and
   `session_message_chunk` session updates, and `session` tool call content. V1
@@ -148,6 +229,8 @@ no `/unstable` import:
 - Session titles: `session/set_title` and the agent `session.title` capability
   (`sessionCapabilities.title` in v1).
 - The `speed` category on session config options.
+- `session/options` and initial `configOptions` on `session/new`,
+  `session/load` (v1) and `session/resume`.
 
 For each protocol version, the stable entrypoint's generated types and validators
 come from upstream's `schema.json` and `meta.json`. Its unstable entrypoint uses

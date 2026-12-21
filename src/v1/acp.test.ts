@@ -4744,7 +4744,7 @@ describe("Connection", () => {
     expect(archivedFilters).toEqual(["future"]);
   });
 
-  it("rejects the unstable session and auth status methods when the agent does not implement them", async () => {
+  it("rejects session and auth status methods when the agent does not implement them", async () => {
     const agent = createClient().connect(
       ndJsonStream(clientToAgent.writable, agentToClient.readable),
     ).agent;
@@ -4766,77 +4766,87 @@ describe("Connection", () => {
     }
   });
 
-  it("round-trips unstable session/options and initial config option values", async () => {
-    const received: Array<{ method: string; params: unknown }> = [];
-    const configOptions = [
-      {
-        type: "boolean" as const,
-        id: "fast",
-        name: "Fast",
-        currentValue: false,
-      },
-    ];
-    createAgent()
-      .onRequest(AGENT_METHODS.session_options, ({ method, params }) => {
-        received.push({ method, params });
-        return { configOptions };
-      })
-      .onRequest(AGENT_METHODS.session_new, ({ method, params }) => {
-        received.push({ method, params });
-        return { sessionId: "s1", configOptions };
-      })
-      .connect(ndJsonStream(agentToClient.writable, clientToAgent.readable));
-    const agent = createClient().connect(
-      ndJsonStream(clientToAgent.writable, agentToClient.readable),
-    ).agent;
-
-    expect(
-      await agent.request(AGENT_METHODS.session_options, {
-        cwd: "/work",
-        sessionId: "s0",
-      }),
-    ).toEqual({ configOptions });
-    await agent.request(AGENT_METHODS.session_new, {
+  it("previews options and sends initial values through the stable session builder", async () => {
+    const { initialize, session } = stableSdk.methods.agent;
+    const fastOption = {
+      type: "boolean" as const,
+      id: "fast",
+      name: "Fast",
+      currentValue: false,
+    };
+    const optionsRequest = { cwd: "/work", sessionId: "s0" };
+    const newSessionRequest = {
       cwd: "/work",
       mcpServers: [],
       configOptions: [
         { configId: "model", value: "model-2" },
         { configId: "fast", type: "boolean", value: true },
       ],
-    });
-    // A malformed entry fails the request instead of being dropped.
-    await expect(
-      agent.request(AGENT_METHODS.session_new, {
-        cwd: "/work",
-        mcpServers: [],
-        configOptions: [{ type: "boolean", value: true }],
-      } as never),
-    ).rejects.toMatchObject({ code: -32602 });
-    await expect(
-      agent.request(AGENT_METHODS.session_options, {} as never),
-    ).rejects.toMatchObject({ code: -32602 });
+    } satisfies stableSdk.NewSessionRequest;
+    const app = stableSdk
+      .agent()
+      .onRequest(initialize, ({ params }) => {
+        expect(
+          params.clientCapabilities?.session?.configOptions?.boolean,
+        ).toEqual({});
+        return {
+          protocolVersion: PROTOCOL_VERSION,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: { options: {} },
+          },
+        };
+      })
+      .onRequest(session.options, ({ params }) => {
+        expect(params).toEqual(optionsRequest);
+        // A bad display entry in the preview does not hide the valid option.
+        return { configOptions: [{ malformed: true } as never, fastOption] };
+      })
+      .onRequest(session.new, ({ params }) => {
+        expect(params).toEqual(newSessionRequest);
+        return {
+          sessionId: "s1",
+          configOptions: [{ ...fastOption, currentValue: true }],
+        };
+      });
 
-    expect(received).toEqual([
-      {
-        method: "session/options",
-        params: { cwd: "/work", sessionId: "s0" },
-      },
-      {
-        method: "session/new",
-        params: {
+    await stableSdk.client().connectWith(app, async (agent) => {
+      const init = await agent.request(initialize, {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: { session: { configOptions: { boolean: {} } } },
+      });
+      expect(init.agentCapabilities?.sessionCapabilities?.options).toEqual({});
+      expect(session.options).toBe("session/options");
+      await expect(
+        agent.request(session.options, optionsRequest),
+      ).resolves.toEqual({
+        configOptions: [fastOption],
+      });
+      await expect(
+        agent.request(session.options, {} as never),
+      ).rejects.toMatchObject({ code: -32602 });
+
+      const input = structuredClone(newSessionRequest);
+      const builder = agent.buildSession(input);
+      input.configOptions[0].value = "changed";
+      builder.toRequest().configOptions!.pop();
+      await builder.withSession((active) => {
+        expect(active.newSessionResponse.configOptions).toEqual([
+          { ...fastOption, currentValue: true },
+        ]);
+      });
+
+      await expect(
+        agent.request(session.new, {
           cwd: "/work",
           mcpServers: [],
-          configOptions: [
-            { configId: "model", value: "model-2" },
-            { configId: "fast", type: "boolean", value: true },
-          ],
-        },
-      },
-    ]);
-    expect(methods.agent.session.options).toBe("session/options");
+          configOptions: [{ type: "boolean", value: true }],
+        } as never),
+      ).rejects.toMatchObject({ code: -32602 });
+    });
   });
 
-  it("validates unstable session options, session references and account descriptions", () => {
+  it("validates session options, session references and account descriptions", () => {
     // Malformed values mean nothing is advertised.
     expect(
       unstableZod.zSessionOptionsResponse.parse({
@@ -4850,29 +4860,32 @@ describe("Connection", () => {
     expect(
       unstableZod.zSessionCapabilities.parse({ options: 3 }).options,
     ).toBeUndefined();
-    // `null` means an empty list on every setup request.
+    const params = { sessionId: "s1", cwd: "/work", mcpServers: [] };
+    const configOptions = [
+      { configId: "mode", value: "ask" },
+      { configId: "fast", type: "boolean", value: false },
+    ];
     for (const validator of [
       unstableZod.zNewSessionRequest,
       unstableZod.zLoadSessionRequest,
       unstableZod.zResumeSessionRequest,
+      stableZod.zNewSessionRequest,
+      stableZod.zLoadSessionRequest,
+      stableZod.zResumeSessionRequest,
     ]) {
       expect(
+        validator.parse({ ...params, configOptions: null }).configOptions,
+      ).toEqual([]);
+      expect(
+        validator.parse({ ...params, configOptions }).configOptions,
+      ).toEqual(configOptions);
+      expect(() =>
         validator.parse({
-          sessionId: "s1",
-          cwd: "/work",
-          mcpServers: [],
-          configOptions: null,
+          ...params,
+          configOptions: [{ configId: "mode", type: "boolean", value: "ask" }],
         }),
-      ).toMatchObject({ configOptions: [] });
+      ).toThrow();
     }
-    // The stable validators do not know the field.
-    expect(
-      stableZod.zNewSessionRequest.parse({
-        cwd: "/work",
-        mcpServers: [],
-        configOptions: [{ malformed: true }],
-      }),
-    ).not.toHaveProperty("configOptions");
 
     expect(
       unstableZod.zToolCallContent.parse({
@@ -6887,17 +6900,6 @@ describe("schema v1.35.0: tagged values cannot parse as their untagged fallback"
       }
     });
   }
-
-  it("rejects a boolean initial config option that is not a boolean", () => {
-    const option = (value: object) =>
-      unstableZod.zInitialSessionConfigOption.safeParse({
-        configId: "mode",
-        ...value,
-      });
-    expect(option({ type: "boolean", value: false }).success).toBe(true);
-    expect(option({ value: "ask" }).success).toBe(true);
-    expect(option({ type: "boolean", value: "ask" }).success).toBe(false);
-  });
 });
 
 describe("schema v1.35.0: unstable mcp/message attribution", () => {
@@ -7125,69 +7127,110 @@ describe("schema v1.37.0: stable session titles", () => {
   });
 });
 
-describe("schema v1.38.0: unstable session rewind", () => {
-  it("round-trips session/rewind with session_rewound before the response", async () => {
-    const events: string[] = [];
-    const rewinds: sdk.RewindSessionRequest[] = [];
-    let clientSession: sdk.ClientSessionCapabilities | null | undefined;
-    const agentApp = createAgent()
-      .onRequest(AGENT_METHODS.initialize, ({ params }) => {
-        clientSession = params.clientCapabilities?.session;
-        return { protocolVersion: PROTOCOL_VERSION };
-      })
-      .onRequest(methods.agent.session.rewind, async ({ params, client }) => {
-        rewinds.push(params);
-        await client.notify(CLIENT_METHODS.session_update, {
-          sessionId: params.sessionId,
-          update: {
-            sessionUpdate: "session_rewound",
-            cursorId: params.cursorId,
-          },
-        });
-      });
-
-    await createClient()
-      .onNotification(CLIENT_METHODS.session_update, ({ params }) => {
-        if (params.update.sessionUpdate === "session_rewound") {
-          events.push(`rewound ${params.update.cursorId}`);
-        }
-      })
-      .connectWith(agentApp, async (agent) => {
-        // A v1 Client that advertises `rewind` also advertises `cursors`.
-        await agent.request(AGENT_METHODS.initialize, {
-          protocolVersion: PROTOCOL_VERSION,
-          clientCapabilities: { session: { cursors: {}, rewind: {} } },
-        });
-        await expect(
-          agent.request(methods.agent.session.rewind, {
-            sessionId: "s1",
-            cursorId: "cur_1",
-          }),
-        ).resolves.toEqual({});
-        events.push("response");
-        // A rewind without a cursor fails before the handler runs.
-        await expect(
-          agent.request(methods.agent.session.rewind, {
-            sessionId: "s1",
-          } as never),
-        ).rejects.toMatchObject({ code: -32602 });
-      });
-    expect(clientSession).toEqual({ cursors: {}, rewind: {} });
-    expect(events).toEqual(["rewound cur_1", "response"]);
-    expect(rewinds).toEqual([{ sessionId: "s1", cursorId: "cur_1" }]);
-  });
-
-  it("parses the rewind cursor capability and keeps rewind out of the stable entrypoint", () => {
+describe("schema v1.39.0: draft session updates", () => {
+  it("keeps cursor forks but removes v1 rewind", () => {
+    expect(methods.agent.session).not.toHaveProperty("rewind");
+    expect(AGENT_METHODS).not.toHaveProperty("session_rewind");
     expect(
       unstableZod.zCursorCapabilities.parse({ fork: {}, rewind: {} }),
-    ).toEqual({ fork: {}, rewind: {} });
-    // Without a cursor the Client cannot tell what to remove.
+    ).toEqual({ fork: {} });
+    expect(
+      unstableZod.zClientSessionCapabilities.parse({ cursors: {}, rewind: {} }),
+    ).toEqual({ cursors: {} });
     expect(() =>
-      unstableZod.zSessionUpdate.parse({ sessionUpdate: "session_rewound" }),
+      unstableZod.zSessionUpdate.parse({
+        sessionUpdate: "session_rewound",
+        cursorId: "cur_1",
+      }),
     ).toThrow();
+  });
 
-    expect(stableSdk.methods.agent.session).not.toHaveProperty("rewind");
-    expect(stableZod).not.toHaveProperty("zSessionRewound");
+  it("delivers token counts before the prompt response when the Client opts in", async () => {
+    const updates: sdk.SessionUpdate[] = [
+      {
+        sessionUpdate: "token_usage",
+        model: "model-1",
+        usage: { totalTokens: 7 },
+      },
+      {
+        sessionUpdate: "usage_update",
+        used: 3,
+        size: 100,
+        cumulativeUsage: {
+          totalTokens: 12,
+          models: [{ model: "model-1", usage: { totalTokens: 7 } }],
+        },
+      },
+    ];
+    const app = createAgent()
+      .onRequest(AGENT_METHODS.initialize, ({ params }) => {
+        expect(params.clientCapabilities?.session?.tokenUsage).toEqual({});
+        return { protocolVersion: PROTOCOL_VERSION };
+      })
+      .onRequest(AGENT_METHODS.session_new, () => ({ sessionId: "s" }))
+      .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+        for (const update of updates) {
+          await client.notify(CLIENT_METHODS.session_update, {
+            sessionId: params.sessionId,
+            update,
+          });
+        }
+        return { stopReason: "end_turn" };
+      });
+
+    await createClient().connectWith(app, async (agent) => {
+      await agent.request(AGENT_METHODS.initialize, {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: { session: { tokenUsage: {} } },
+      });
+      await agent.buildSession("/work").withSession(async (session) => {
+        const response = session.prompt("hello");
+        for (const update of updates) {
+          expect(await session.nextUpdate()).toMatchObject({
+            kind: "session_update",
+            update,
+          });
+        }
+        expect(await session.nextUpdate()).toMatchObject({
+          kind: "stop",
+          response: { stopReason: "end_turn" },
+        });
+        await response;
+      });
+    });
+  });
+
+  it("keeps cumulativeUsage independent of the required v1 context counts", () => {
+    const context = { used: 0, size: 100 };
+    expect(unstableZod.zUsageUpdate.parse(context)).not.toHaveProperty(
+      "cumulativeUsage",
+    );
+    expect(
+      unstableZod.zUsageUpdate.parse({ ...context, cumulativeUsage: null })
+        .cumulativeUsage,
+    ).toBeNull();
+    expect(() =>
+      unstableZod.zUsageUpdate.parse({ cumulativeUsage: { totalTokens: 1 } }),
+    ).toThrow();
+    expect(() =>
+      unstableZod.zSessionUpdate.parse({
+        sessionUpdate: "token_usage",
+        usage: {},
+      }),
+    ).toThrow();
+    expect(stableZod).not.toHaveProperty("zTokenUsage");
+    expect(
+      stableZod.zUsageUpdate.parse({
+        ...context,
+        cumulativeUsage: { totalTokens: 4 },
+      }),
+    ).toEqual(context);
+    expect(
+      unstableZod.zPromptResponse.parse({
+        stopReason: "end_turn",
+        usage: { totalTokens: 3 },
+      }),
+    ).not.toHaveProperty("usage");
   });
 });
 

@@ -12,8 +12,8 @@ import * as prettier from "prettier";
 import ts from "typescript";
 import { bindingModules, generateBindings } from "./generate-bindings.js";
 
-const CURRENT_V1_SCHEMA_RELEASE = "schema-v1.38.0";
-const CURRENT_V2_SCHEMA_RELEASE = "schema-v2.0.0-beta.7";
+const CURRENT_V1_SCHEMA_RELEASE = "schema-v1.39.0";
+const CURRENT_V2_SCHEMA_RELEASE = "schema-v2.0.0-beta.8";
 const CHECK_GENERATED = process.argv.includes("--check");
 
 // ── Extensible-union pipeline ────────────────────────────────────────────────
@@ -87,6 +87,7 @@ const V2_EXTENSIBLE_UNIONS = [
   "DiffChange",
   "ElicitationPropertySchema",
   "IdleStateUpdate",
+  "InitialSessionConfigOption",
   "McpServer",
   "MultiSelectItems",
   "PlanUpdateContent",
@@ -100,11 +101,7 @@ const V2_EXTENSIBLE_UNIONS = [
   "ToolCallContent",
 ];
 
-const V2_UNSTABLE_EXTENSIBLE_UNIONS = [
-  ...V2_EXTENSIBLE_UNIONS,
-  "CursorAnchor",
-  "InitialSessionConfigOption",
-];
+const V2_UNSTABLE_EXTENSIBLE_UNIONS = [...V2_EXTENSIBLE_UNIONS, "CursorAnchor"];
 
 const SCHEMA_CONFIGS = [
   {
@@ -351,17 +348,14 @@ async function generateSchema(config, checkGenerated) {
 
   const zodPath = `${stagingDir}/zod.gen.ts`;
   const zodSrc = await fs.readFile(zodPath, "utf8");
-  // Consumers reading the wrapped validators' docs need the SDK-specific
-  // behavior that isn't in the schema descriptions: custom variants bypass
-  // the lenient-field salvage known variants get.
+  // Explain how the SDK handles extra fields on custom variants.
   let zodDocs = updateDocs(zodSrc, schemaDefs);
   for (const [name, exclusion] of defExclusions) {
     zodDocs = appendDocNote(
       zodDocs,
       `export const z${name} =`,
-      `Custom variants (unknown \`${exclusion.key}\` values) keep their extra\n` +
-        `properties exactly as received; unlike known variants, those keys\n` +
-        `bypass lenient-field salvage and arrive unvalidated.`,
+      `If the SDK does not recognize \`${exclusion.key}\`, it preserves the variant's\n` +
+        `extra fields without validating them. Check those fields before use.`,
     );
   }
   for (const name of anyValueUnions) {
@@ -1467,12 +1461,12 @@ function emitExtensibleUnionGuards(unions, schemaDeserializeImport) {
     }
     methods.push(
       `  /**\n` +
-        `   * Narrow to a custom or future variant: the \`${union.discriminant}\` tag matches no known variant` +
-        `${customZodExpr ? ", with a valid payload" : ""}.\n` +
+        `   * Checks for a custom or future variant with an unrecognized \`${union.discriminant}\`\n` +
+        `   * value${customZodExpr ? " and valid required fields" : ""}.\n` +
         `   *\n` +
-        `   * TypeScript keeps the known variants in the narrowed union (they are\n` +
-        `   * structural subtypes of the catch-all), so read vendor payload keys\n` +
-        `   * via a widening cast: \`(value as Record<string, unknown>).someKey\`.\n` +
+        `   * TypeScript can still include known variants after this check. Read\n` +
+        `   * extra fields with \`(value as Record<string, unknown>).someKey\` and\n` +
+        `   * check the field's type before using it.\n` +
         `   */\n` +
         `  isCustom(value: types.${union.name}): value is ${union.catchAll.tsType} {\n` +
         `    const tag = tagOf(value, ${JSON.stringify(union.discriminant)});\n` +
@@ -1481,17 +1475,12 @@ function emitExtensibleUnionGuards(unions, schemaDeserializeImport) {
     );
 
     const guardDoc =
-      `Validated type guards for \`${union.name}\`'s known variants.\n\n` +
-      `Each guard validates the variant's payload, not just its discriminant\n` +
-      `tag: a malformed known variant (right tag, wrong payload) matches no\n` +
-      `guard — mirroring wire validation, which rejects such values instead\n` +
-      `of classifying them as custom.\n\n` +
-      `Guards check the value as given: fields that wire deserialization\n` +
-      `salvages to a default (e.g. a malformed \`_meta\`) are only normalized\n` +
-      `by parsing, and for ambiguous raw shapes (a known tag combined with\n` +
-      `another variant's payload) guards are conservative where wire parsing\n` +
-      `may still accept the value — narrow wire-parsed values when exact\n` +
-      `parity matters.` +
+      `Type guards for \`${union.name}\`.\n\n` +
+      `Each guard checks the variant's fields. A known tag with invalid\n` +
+      `fields matches no guard, including \`isCustom\`.\n\n` +
+      `Use these guards on values the SDK has parsed. The parser can\n` +
+      `supply defaults or resolve ambiguous input. Guards check the value\n` +
+      `as given, so raw input can fail a check even if parsing succeeds.` +
       (union.description?.includes("@experimental") ? `\n\n@experimental` : "");
 
     // Re-export the type next to the companion value so the two merge into one

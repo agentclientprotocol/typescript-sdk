@@ -21,12 +21,12 @@ const SESSION_SCOPED_METHODS = new Set<string>([
   AGENT_METHODS.session_load,
   AGENT_METHODS.session_prompt,
   AGENT_METHODS.session_resume,
-  AGENT_METHODS.session_rewind,
   AGENT_METHODS.session_set_config_option,
   AGENT_METHODS.session_set_mode,
   AGENT_METHODS.session_set_title,
   AGENT_METHODS.session_status,
   AGENT_METHODS.session_unarchive,
+  V2_AGENT_METHODS.session_rewind,
   V2_AGENT_METHODS.terminal_cancel,
   V2_AGENT_METHODS.tool_call_cancel,
 ]);
