@@ -51,12 +51,20 @@
  * entity as chunks, it first sends that entity's update with the chunked
  * field emptied.
  *
- * The `session/new` and `session/resume` responses carry the session's
- * `configOptions` and `availableCommands`. Each response replaces the lists
- * you hold, including lists from updates that arrived before it. An omitted
- * list means none. A new session is `idle` until a `state_update` reports
- * otherwise, and an agent whose new session is not `idle` sends that state
- * after the `session/new` response.
+ * If the Agent advertises `capabilities.session.options`, use
+ * `methods.agent.session.options` to preview a new or saved session. Pass
+ * the same absolute paths you plan to use for setup. Include `sessionId`
+ * for a saved session. A preview leaves the session unchanged.
+ *
+ * Send initial `configOptions` in the order the Agent listed them. Each
+ * entry needs a `type`, such as `"id"` or `"boolean"`. See {@link SessionBuilder}
+ * for an example. The Agent skips choices that are no longer available.
+ *
+ * Use `configOptions` and `availableCommands` from the `session/new` or
+ * `session/resume` response. They replace both the preview and any lists
+ * received before the response. An omitted list is empty. A new session
+ * starts `idle` unless the Agent reports another state in a `state_update`
+ * after the response.
  *
  * An agent announces a child session with `subagent_update` on its parent
  * and then sends the child's updates and requests with the child's
@@ -105,7 +113,7 @@
  *
  * When a response is lost, for example because the connection ended, the
  * request may still have taken effect. `session/resume`, `session/list`,
- * `session/close`, `session/delete`, `session/set_title`,
+ * `session/options`, `session/close`, `session/delete`, `session/set_title`,
  * `session/set_config_option`, `auth/login`, `auth/logout`, `auth/status`,
  * `tool_call/cancel`, and `terminal/cancel` can be sent again with the same
  * parameters. Send `session/set_config_option` again before you change that

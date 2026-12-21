@@ -3399,7 +3399,7 @@
           "x-deserialize-default-on-error": true
         },
         "options": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nWhether the Agent supports `session/options`.\n\nOptional. Omitted or `null` both mean the Agent does not advertise support.\nSupplying `{}` means the Agent supports `session/options` and accepts initial\nconfig option values on session setup requests.",
+          "description": "Whether the Agent supports `session/options`.\n\nOptional. Omitted or `null` both mean the Agent does not advertise support.\nSupplying `{}` means the Agent supports `session/options` and accepts initial\nconfig option values on session setup requests.",
           "anyOf": [
             {
               "$ref": "#/$defs/SessionOptionsCapabilities"
@@ -3767,7 +3767,7 @@
       }
     },
     "SessionOptionsCapabilities": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nCapabilities for the `session/options` method.\n\nSupplying `{}` means the Agent supports `session/options` and accepts initial config\noption values on session setup requests.",
+      "description": "Capabilities for the `session/options` method.\n\nSupplying `{}` means the Agent supports `session/options` and accepts initial config\noption values on session setup requests.\n\nSee protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#checking-support)",
       "type": "object",
       "properties": {
         "_meta": {
@@ -5275,7 +5275,7 @@
       }
     },
     "RewindSessionResponse": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nResponse from rewinding a session.",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nConfirms that `session/rewind` completed.\n\nThe preceding `session_rewound` update identifies the cursor.\nThe result is an empty object unless the Agent includes `_meta`.",
       "type": "object",
       "properties": {
         "_meta": {
@@ -5955,74 +5955,10 @@
         }
       }
     },
-    "Usage": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nToken usage for the foreground work that just completed, not cumulative for the session.",
-      "type": "object",
-      "properties": {
-        "totalTokens": {
-          "description": "Sum of all token types for the completed work.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "inputTokens": {
-          "description": "Input tokens for the completed work.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "outputTokens": {
-          "description": "Output tokens for the completed work.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "thoughtTokens": {
-          "description": "Thought/reasoning tokens for the completed work.\n\nOmitted and `null` are equivalent and mean the count is not reported.",
-          "type": ["integer", "null"],
-          "format": "uint64",
-          "minimum": 0,
-          "x-deserialize-default-on-error": true
-        },
-        "cachedReadTokens": {
-          "description": "Cache read tokens for the completed work.\n\nOmitted and `null` are equivalent and mean the count is not reported.",
-          "type": ["integer", "null"],
-          "format": "uint64",
-          "minimum": 0,
-          "x-deserialize-default-on-error": true
-        },
-        "cachedWriteTokens": {
-          "description": "Cache write tokens for the completed work.\n\nOmitted and `null` are equivalent and mean the count is not reported.",
-          "type": ["integer", "null"],
-          "format": "uint64",
-          "minimum": 0,
-          "x-deserialize-default-on-error": true
-        },
-        "_meta": {
-          "description": "The _meta property is reserved by ACP to allow Clients and Agents to attach additional\nmetadata to their interactions. Omitted and `null` are equivalent and mean no metadata.\nImplementations MUST NOT assign meaning to keys they do not recognize.\n\nSee protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)",
-          "type": ["object", "null"],
-          "x-deserialize-default-on-error": true,
-          "additionalProperties": true
-        }
-      },
-      "required": ["totalTokens", "inputTokens", "outputTokens"]
-    },
     "IdleStateUpdate": {
       "description": "No foreground work is active. Background activity may continue.\n\nAgents SHOULD include a `stopReason` when the idle transition ends foreground\nwork. An idle update that does not end foreground work need not include one.\nReceivers treat an omitted or `null` `stopReason` as the Agent not reporting one.\nRepeated or resume snapshots may carry the last stop reason for context.\nThey MUST NOT be counted as new completions or cancellations.",
       "type": "object",
       "properties": {
-        "usage": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nToken usage for completed foreground work.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting token\nusage for this state update. A repeated or resume snapshot that carries it MUST NOT\nbe counted as additional usage.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Usage"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "x-deserialize-default-on-error": true
-        },
         "background": {
           "description": "Work running independently of foreground work, as a complete snapshot.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting\nbackground work, not that nothing is running. `[]` means no background work is\nrunning. An Agent that reports background work MUST include it on every state\nupdate for the session.\n\nSee protocol docs: [Background Work](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle#background-work)",
           "type": ["array", "null"],
@@ -6245,11 +6181,11 @@
       }
     },
     "SessionOptionsResponse": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nResponse from `session/options`.\n\nThe result is a snapshot. The options a session actually starts with are the ones in\nthe session setup response.",
+      "description": "Response from `session/options`.\n\nThe response is a snapshot. The options a session actually starts with are the ones\nin the session setup response.\n\nSee protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#querying-options)",
       "type": "object",
       "properties": {
         "configOptions": {
-          "description": "The config options the session would start with, with the same rules as on\n`NewSessionResponse`.\n\nOptional. Omitted or empty means no config options are advertised.\nSenders MUST use an array, not `null`.",
+          "description": "The config options the session would start with. They follow the same rules as\n`configOptions` in the `session/new` response.\n\nOptional. Omitted or empty means no config options are advertised.\nSenders MUST use an array, not `null`.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SessionConfigOption"
@@ -6258,7 +6194,7 @@
           "x-deserialize-skip-invalid-items": true
         },
         "availableCommands": {
-          "description": "Commands the Agent knows the session would have.\n\nOptional. Omitted or empty means no commands are advertised.\nSenders MUST use an array, not `null`.\n\nAdvisory. Agents MAY return a partial list. Clients MUST use the commands from the\n`session/new` or `session/resume` response and later `available_commands_update`\nnotifications for the session itself.",
+          "description": "Commands the Agent knows the session would have.\n\nOptional. Omitted or empty means no commands are advertised.\nSenders MUST use an array, not `null`.\n\nThe list is advisory. Agents MAY return a partial list. Clients MUST use the\ncommands from the `session/new` or `session/resume` response and later\n`available_commands_update` notifications for the session itself.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/AvailableCommand"
@@ -7132,7 +7068,7 @@
           ]
         },
         {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nThe Agent rewound the session to a session cursor. The Client removes\nevery entity after the cursor's position.\n\nAgents MUST only send this update when the Client advertised\nthe `session.rewind` Client capability.",
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nThe Agent rewound the session. The Client removes the history after\nthe named cursor, even when the Agent initiated the rewind.\n\nAgents MUST NOT send this update unless the Client advertised\n`capabilities.session.rewind`.",
           "type": "object",
           "properties": {
             "sessionUpdate": {
@@ -7153,6 +7089,23 @@
           "allOf": [
             {
               "$ref": "#/$defs/SessionRewound"
+            }
+          ]
+        },
+        {
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nReports the tokens that a completed model call used.\n\nNo Client capability is required, and Clients MAY ignore this update.",
+          "type": "object",
+          "properties": {
+            "sessionUpdate": {
+              "type": "string",
+              "const": "token_usage"
+            }
+          },
+          "x-state": {},
+          "required": ["sessionUpdate"],
+          "allOf": [
+            {
+              "$ref": "#/$defs/TokenUsage"
             }
           ]
         },
@@ -7482,6 +7435,16 @@
                   "sessionUpdate": {
                     "type": "string",
                     "const": "session_rewound"
+                  }
+                },
+                "required": ["sessionUpdate"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "sessionUpdate": {
+                    "type": "string",
+                    "const": "token_usage"
                   }
                 },
                 "required": ["sessionUpdate"]
@@ -8255,6 +8218,147 @@
       },
       "required": ["amount", "currency"]
     },
+    "CumulativeUsage": {
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nThe running total of tokens for a session and its subagents.\n\nIt has the same token count fields as `Usage`. The optional `models` list splits\nthe total by model.\n\nThe total covers the model calls that the Agent knows of for the session and its\nsubagents, counted from a point the Agent chooses. Agents MUST NOT include sessions\nother than this session and its subagents. A value lower than the previous one\nmeans the Agent reset its total.\n\nEach value replaces the previous one as a whole. Clients MUST NOT add up successive\nvalues, add `token_usage` values to them, or add a child session's value to an\nancestor's, which already includes it.\n\nSee the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).",
+      "type": "object",
+      "properties": {
+        "totalTokens": {
+          "description": "All tokens processed: input plus output.\n\nRequired and non-null. An Agent that sends both `inputTokens` and `outputTokens`\nMUST send a `totalTokens` equal to their sum.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "inputTokens": {
+          "description": "All input tokens, including cached input. Part of `totalTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.\nAgents SHOULD send it when they know it.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "outputTokens": {
+          "description": "All generated tokens, including reasoning. Part of `totalTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.\nAgents SHOULD send it when they know it.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "thoughtTokens": {
+          "description": "Output tokens spent on thoughts or reasoning. Part of `outputTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "cachedReadTokens": {
+          "description": "Input tokens read from the prompt cache. Part of `inputTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "cachedWriteTokens": {
+          "description": "Input tokens written to the prompt cache. Part of `inputTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "_meta": {
+          "description": "The _meta property is reserved by ACP to allow Clients and Agents to attach additional\nmetadata to their interactions. Omitted and `null` are equivalent and mean no metadata.\nImplementations MUST NOT assign meaning to keys they do not recognize.\n\nSee protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)",
+          "type": ["object", "null"],
+          "x-deserialize-default-on-error": true,
+          "additionalProperties": true
+        },
+        "models": {
+          "description": "The total, split by model.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting the\nsplit. Each model has one entry, and Agents MUST NOT count the same tokens in more\nthan one entry. The entries add up to the total, or to less when the Agent does not\nknow which model used some of the tokens.",
+          "type": ["array", "null"],
+          "items": {
+            "$ref": "#/$defs/ModelUsage"
+          },
+          "x-deserialize-default-on-error": true
+        }
+      },
+      "required": ["totalTokens"]
+    },
+    "ModelUsage": {
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nOne model's part of the running total in `cumulativeUsage`.\n\nSee the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).",
+      "type": "object",
+      "properties": {
+        "model": {
+          "description": "The model that processed these tokens.\n\nAgents SHOULD send the identifier used for the calls, such as the provider's model\nID. A display name or an alias is not that identifier.",
+          "type": "string"
+        },
+        "usage": {
+          "description": "This model's part of the total.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            }
+          ]
+        },
+        "_meta": {
+          "description": "The _meta property is reserved by ACP to allow Clients and Agents to attach additional\nmetadata to their interactions. Omitted and `null` are equivalent and mean no metadata.\nImplementations MUST NOT assign meaning to keys they do not recognize.\n\nSee protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)",
+          "type": ["object", "null"],
+          "x-deserialize-default-on-error": true,
+          "additionalProperties": true
+        }
+      },
+      "required": ["model", "usage"]
+    },
+    "Usage": {
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nToken counts.\n\n`totalTokens` is the only required count. Every other count is a part of a larger\none. `inputTokens` and `outputTokens` are parts of `totalTokens`, the two cache\ncounts are parts of `inputTokens`, and `thoughtTokens` is a part of `outputTokens`.\nA count includes its parts whether or not the Agent sends them.\n\nTokens of every kind count toward these fields, including image and audio tokens.\n\nSee the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).",
+      "type": "object",
+      "properties": {
+        "totalTokens": {
+          "description": "All tokens processed: input plus output.\n\nRequired and non-null. An Agent that sends both `inputTokens` and `outputTokens`\nMUST send a `totalTokens` equal to their sum.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "inputTokens": {
+          "description": "All input tokens, including cached input. Part of `totalTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.\nAgents SHOULD send it when they know it.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "outputTokens": {
+          "description": "All generated tokens, including reasoning. Part of `totalTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.\nAgents SHOULD send it when they know it.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "thoughtTokens": {
+          "description": "Output tokens spent on thoughts or reasoning. Part of `outputTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "cachedReadTokens": {
+          "description": "Input tokens read from the prompt cache. Part of `inputTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "cachedWriteTokens": {
+          "description": "Input tokens written to the prompt cache. Part of `inputTokens`.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.",
+          "type": ["integer", "null"],
+          "format": "uint64",
+          "minimum": 0,
+          "x-deserialize-default-on-error": true
+        },
+        "_meta": {
+          "description": "The _meta property is reserved by ACP to allow Clients and Agents to attach additional\nmetadata to their interactions. Omitted and `null` are equivalent and mean no metadata.\nImplementations MUST NOT assign meaning to keys they do not recognize.\n\nSee protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)",
+          "type": ["object", "null"],
+          "x-deserialize-default-on-error": true,
+          "additionalProperties": true
+        }
+      },
+      "required": ["totalTokens"]
+    },
     "UsageUpdate": {
       "description": "Context window and cost update for a session.\n\nOmitted fields leave the last reported values unchanged. `null` clears the\ncorresponding value. A concrete `_meta` object patches the stored metadata by\ntop-level key.",
       "type": "object",
@@ -8276,6 +8380,18 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-deserialize-default-on-error": true
+        },
+        "cumulativeUsage": {
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nRunning total of tokens for the session and its subagents.\n\nOmitted leaves the last reported total unchanged. `null` clears it. A value replaces it\nas a whole.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CumulativeUsage"
             },
             {
               "type": "null"
@@ -8532,7 +8648,7 @@
           "x-deserialize-default-on-error": true
         },
         "rewind": {
-          "description": "Permits the Client to rewind the session to this cursor with `session/rewind`.\n\nOmitted and `null` are equivalent and mean unsupported. An object (including `{}`)\nmeans supported.",
+          "description": "The Agent accepts this cursor for `session/rewind`.\n\nOptional. An object, including `{}`, advertises support. Omitting\n`rewind` or setting it to `null` means the Client cannot request a\nrewind at this cursor.",
           "anyOf": [
             {
               "$ref": "#/$defs/CursorRewindCapabilities"
@@ -8564,7 +8680,7 @@
       }
     },
     "CursorRewindCapabilities": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nCapability to rewind the session to a cursor with `session/rewind`.\n\nSupplying `{}` advertises support. An omitted or `null` `rewind` does not.\nAgents MUST only advertise it to a Client that advertised the\n`session.rewind` Client capability.",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nIndicates that the Client can request `session/rewind` at this cursor.\n\nThe Agent MUST NOT advertise `capabilities.rewind` on a cursor unless\nthe Client advertised `capabilities.session.rewind` during initialization.\nThe Agent can initiate a rewind even if the cursor lacks this capability.\n\nSee [Checking support](https://agentclientprotocol.com/protocol/v2/draft/session-rewind#checking-support).",
       "type": "object",
       "properties": {
         "_meta": {
@@ -8905,11 +9021,11 @@
       "required": ["cursorId"]
     },
     "SessionRewound": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nReports that the Agent rewound the session to a session cursor.\n\nThe Agent MUST send this update for every rewind, on each connection where\nthe session is active and the Client advertised the `session.rewind` Client\ncapability. That covers a rewind the Client requested with `session/rewind`\nand one the Agent started on its own. For a `session/rewind` request, the\nAgent MUST send it before the response.\n\nA Client that receives it removes every entity after the cursor's position\nfrom its copy of the session.\nThe rewind invalidates the cursor that the update names and every cursor\nanchored to a removed entity. The Agent sends no `cursor_update` for them.\nAfter this update, the Agent MUST NOT send an update for a removed entity.\n\nSee the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nReports a rewind to a previously announced cursor (`session_rewound`).\n\nThe Agent MUST send this update for every rewind on each connection where\nthe session is active and the Client advertised `capabilities.session.rewind`.\nThis includes rewinds the Agent initiates. For `session/rewind`, the Agent\nMUST send the update before the success response.\n\nThe Client removes every entity after the cursor. It discards the named\ncursor and every cursor anchored to a removed entity. The Agent sends no\nseparate `cursor_update` for those cursors. After `session_rewound`, the\nAgent MUST NOT send updates for removed entities.\n\nSee [Applying a rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind#applying-a-rewind).",
       "type": "object",
       "properties": {
         "cursorId": {
-          "description": "The cursor that names the rewind point. The Agent removed the session's\nhistory after this cursor's position.\n\nThe cursor does not need to advertise `capabilities.rewind` when the Agent\nstarted the rewind on its own.",
+          "description": "The ID of the cursor at the rewind point.\n\nIf the Agent initiated the rewind, the cursor does not need to\nadvertise `capabilities.rewind`.",
           "allOf": [
             {
               "$ref": "#/$defs/CursorId"
@@ -8924,6 +9040,32 @@
         }
       },
       "required": ["cursorId"]
+    },
+    "TokenUsage": {
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nReports the tokens that a completed model call used.\n\nEach update reports new usage. Agents MUST NOT report the same tokens in more than\none update, and MUST NOT include estimates. Agents SHOULD send one update for each\nmodel call. An Agent that only knows the combined usage of several calls MAY report\nthem in one update.\n\nAn Agent reports a model call on the session that made it. A child session's calls\nare sent with the child's `sessionId` and are not repeated on its parent.\n\nThis update is not part of session history. Agents SHOULD NOT send it again\nwhen `session/resume` replays history.\n\nNo Client capability is required, and Clients MAY ignore this update.\n\nSee the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).",
+      "type": "object",
+      "properties": {
+        "usage": {
+          "description": "The token counts that this update reports.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            }
+          ]
+        },
+        "model": {
+          "description": "The model that processed these tokens. An update that has a `model` covers calls\nto that model only.\n\nOptional. Omitted and `null` are equivalent and mean the Agent is not reporting the\nmodel. Agents SHOULD send it when they know which model processed the tokens.\n\nAgents SHOULD send the identifier used for the call, such as the provider's model\nID. A display name or an alias is not that identifier. Clients use `model` as a\nlabel and do not parse it.",
+          "type": ["string", "null"],
+          "x-deserialize-default-on-error": true
+        },
+        "_meta": {
+          "description": "The _meta property is reserved by ACP to allow Clients and Agents to attach additional\nmetadata to their interactions. Omitted and `null` are equivalent and mean no metadata.\nImplementations MUST NOT assign meaning to keys they do not recognize.\n\nSee protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)",
+          "type": ["object", "null"],
+          "x-deserialize-default-on-error": true,
+          "additionalProperties": true
+        }
+      },
+      "required": ["usage"]
     },
     "SubagentSessionCapabilities": {
       "description": "Client-initiated session mutations permitted for a specific subagent session.\n\nA mutation requires an explicit per-child capability. Support for the method\non ordinary sessions does not grant support on a child.\n\nSee protocol docs: [Restricted methods](https://agentclientprotocol.com/protocol/v2/draft/subagents#restricted-methods)",
@@ -9376,7 +9518,7 @@
                 },
                 {
                   "title": "RewindSessionRequest",
-                  "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nRewinds a session to a session cursor.\n\nThe Agent removes the session's history after the cursor's position. The\nsession keeps its ID, and the next prompt continues from the history that\nremains.\n\nThis method has no Agent capability. The Client MUST only send it with a\ncursor that currently advertises `capabilities.rewind`.",
+                  "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nRemoves the history after a cursor and keeps the same session ID.\n\nThe Client MUST use a cursor that the Agent announced for this session\nand that currently advertises `capabilities.rewind`.\nThe Agent MUST send `session_rewound` before the success response.",
                   "allOf": [
                     {
                       "$ref": "#/$defs/RewindSessionRequest"
@@ -9412,7 +9554,7 @@
                 },
                 {
                   "title": "SessionOptionsRequest",
-                  "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nReturns the config options a session would start with, without creating or resuming a session.\n\nThis method is only available if the Agent advertises the `session.options` capability.",
+                  "description": "Returns the config options a session would start with, without creating or resuming a session.\n\nThis method is only available if the Agent advertises the `session.options` capability.",
                   "allOf": [
                     {
                       "$ref": "#/$defs/SessionOptionsRequest"
@@ -9716,7 +9858,7 @@
           "x-deserialize-default-on-error": true
         },
         "rewind": {
-          "description": "Support for `session_rewound` session updates.\n\nOptional. Omitted and `null` are equivalent and mean the Client does not advertise support.\nSupplying `{}` means the Client handles `session_rewound`.",
+          "description": "The Client handles `session_rewound` updates, including rewinds the\nAgent initiates.\n\nOptional. An object, including `{}`, advertises support. Omitting\n`rewind` or setting it to `null` means unsupported.",
           "anyOf": [
             {
               "$ref": "#/$defs/SessionRewindCapabilities"
@@ -9856,7 +9998,7 @@
       }
     },
     "SessionRewindCapabilities": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nClient support for `session_rewound` session updates.\n\nSupplying `{}` means the Client removes the rewound history when it receives\n`session_rewound`. Agents MUST only send that update to a Client that\nadvertised this capability. They MUST also only advertise\n`capabilities.rewind` on a cursor to such a Client. An Agent SHOULD NOT\nrewind a session on its own when the Client did not advertise it.\n\nSee the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nIndicates that the Client applies `session_rewound` updates, including\nrewinds the Agent initiates.\n\nUnless the Client advertises `capabilities.session.rewind`, the Agent\nMUST NOT send `session_rewound` and MUST NOT advertise `capabilities.rewind`\non a cursor. The Agent SHOULD NOT initiate a rewind in that case.\n\nSee [Checking support](https://agentclientprotocol.com/protocol/v2/draft/session-rewind#checking-support).",
       "type": "object",
       "properties": {
         "_meta": {
@@ -10052,7 +10194,7 @@
           ]
         },
         "configOptions": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the new session's configuration options.\n\nClients MUST send `configOptions` only when the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe Agent's defaults for the new session.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup.\n\nThe Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate\n`configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does\nnot match the option, or the option does not accept the value at that point.\n\nThe response reports the resulting values in `configOptions`. The Agent SHOULD NOT\nsend `config_option_update` notifications for these entries. It SHOULD NOT send\nother `session/update` notifications caused by these entries before it responds.",
+          "description": "Initial values for the new session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe Agent's defaults for the new session.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) if an entry does not\nmatch the schema or two entries have the same `configId`. It MUST ignore an entry if\nthe `configId` is unknown, the `type` does not match the option, or the option does\nnot accept the value at that point.\n\nThe Agent MUST return the values the session actually has in `configOptions` in the\nresponse. It SHOULD NOT send `config_option_update` notifications for these entries.\nIt SHOULD NOT send other `session/update` notifications caused by these entries\nbefore it responds.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"
@@ -10337,7 +10479,7 @@
       ]
     },
     "InitialSessionConfigOption": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nAn initial value for a config option, sent on session setup requests.\n\nSame shape as `session/set_config_option` without `sessionId`. Unlike\n`session/set_config_option`, an unknown `configId`, a `type` that does not match the\noption, or a value that is not allowed is ignored instead of rejected.",
+      "description": "An initial value for a config option, sent in `configOptions` on a session setup request.\n\nAn entry has the parameters of `session/set_config_option` without `sessionId`. The Agent\nMUST ignore an entry with an unknown `configId`, a `type` that does not match the option,\nor a value that is not allowed. Unlike `session/set_config_option`, it does not reject the\nrequest.\n\nSee protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#initial-values)",
       "type": "object",
       "properties": {
         "configId": {
@@ -10587,7 +10729,7 @@
           ]
         },
         "configOptions": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the forked session's configuration options.\n\nClients MUST send `configOptions` only when the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe configuration the fork would otherwise start with.\n\nThe Agent applies the entries in order to the fork's starting configuration, as if\nthe Client had called `session/set_config_option` once per entry after setup.\n\nThe Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate\n`configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does\nnot match the option, or the option does not accept the value at that point.\n\nThe response reports the resulting values in `configOptions`. The Agent SHOULD NOT\nsend `config_option_update` notifications for these entries. It SHOULD NOT send\nother `session/update` notifications caused by these entries before it responds.",
+          "description": "Initial values for the forked session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe configuration the fork would otherwise start with.\n\nThe Agent applies the entries in order to the fork's starting configuration, as if\nthe Client had called `session/set_config_option` once per entry after setup.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) if an entry does not\nmatch the schema or two entries have the same `configId`. It MUST ignore an entry if\nthe `configId` is unknown, the `type` does not match the option, or the option does\nnot accept the value at that point.\n\nThe Agent MUST return the values the session actually has in `configOptions` in the\nresponse. It SHOULD NOT send `config_option_update` notifications for these entries.\nIt SHOULD NOT send other `session/update` notifications caused by these entries\nbefore it responds.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"
@@ -10606,11 +10748,11 @@
       "x-method": "session/fork"
     },
     "RewindSessionRequest": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nRequest parameters for rewinding a session to a session cursor.\n\nThe Agent removes the session's history after the cursor's position. The\nsession keeps its ID and the history before that position. A rewind starts\nno work and does not restore files.\n\nIf foreground work is running on the session, the Agent MUST cancel it as if\n`session/cancel` had been called, and then rewind. The Agent MUST stop\nbackground work that the removed history started.\n\nThe Agent MUST send a `session_rewound` update before it responds.\n\nThis method has no Agent capability. An Agent that supports it advertises\n`capabilities.rewind` on its cursors.\n\nSee the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nRequests a rewind to a cursor in the active session (`session/rewind`).\n\nThe Agent removes the history after the cursor and keeps the same session ID.\nA rewind does not restore files or start new work. The Client can send\n`session/prompt` after the response to continue from the remaining history.\n\nBefore rewinding, the Agent MUST cancel any foreground work as if the\nClient had sent `session/cancel`. If a removed tool call or other entity\nstarted background work, the Agent MUST stop that work.\n\nThe Agent MUST send `session_rewound` before the success response.\nThe Client applies the rewind when it receives the update.\n\nThe Client advertises `capabilities.session.rewind` during initialization.\nThe Agent advertises `capabilities.rewind` on each cursor it accepts.\n\nSee [Session rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind).",
       "type": "object",
       "properties": {
         "sessionId": {
-          "description": "The ID of the session to rewind.",
+          "description": "The ID of a session active on this connection.",
           "allOf": [
             {
               "$ref": "#/$defs/SessionId"
@@ -10618,7 +10760,7 @@
           ]
         },
         "cursorId": {
-          "description": "The session cursor to rewind to.\n\nClients MUST only send the ID of a cursor that the Agent announced on this\nsession and that currently advertises `capabilities.rewind`. The Agent\nrejects any other ID with `-32602`.",
+          "description": "The ID of the cursor at the desired position.\n\nClients MUST use a cursor that the Agent announced for this session\nand that currently advertises `capabilities.rewind`. The Agent MUST\nreject any other cursor with `-32602` (Invalid params).",
           "allOf": [
             {
               "$ref": "#/$defs/CursorId"
@@ -10706,11 +10848,11 @@
       "x-method": "session/status"
     },
     "SessionOptionsRequest": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nRequest parameters for `session/options`, which returns the config options a session\nwould start with, without creating or resuming a session.\n\nOnly available if the Agent supports the `session.options` capability.\n\n`session/options` MUST NOT create or resume a session, send `session/update`\nnotifications, add an entry to `session/list`, or change an existing session. Agents\nSHOULD NOT connect to MCP servers to answer it. Agents MAY start their runtime to resolve\nthe options. The rules above still hold for it.",
+      "description": "Request parameters for `session/options`, which returns the config options a session\nwould start with, without creating or resuming it.\n\nOnly available if the Agent supports the `session.options` capability.\n\nWhen it answers `session/options`, the Agent MUST NOT create or resume a session, send\n`session/update` notifications, add an entry to `session/list`, or change an existing\nsession. It SHOULD NOT connect to MCP servers. It MAY start a process to learn its\noptions, and the same rules apply to that process.\n\nSee protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#querying-options)",
       "type": "object",
       "properties": {
         "cwd": {
-          "description": "The working directory to resolve options for. Must be an absolute path.",
+          "description": "The working directory the session would use. Must be an absolute path.",
           "allOf": [
             {
               "$ref": "#/$defs/AbsolutePath"
@@ -10718,7 +10860,7 @@
           ]
         },
         "additionalDirectories": {
-          "description": "Workspace roots the Agent uses alongside `cwd` to determine session options.\n\nIf a Client includes `additionalDirectories`, it MUST send an array of absolute\npaths. Omit the field or send `[]` to use `cwd` as the only workspace root.",
+          "description": "Additional workspace roots the session would use alongside `cwd`.\n\nIf a Client includes `additionalDirectories`, it MUST send an array of absolute\npaths. Omit the field or send `[]` to use `cwd` as the only workspace root.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/AbsolutePath"
@@ -10726,7 +10868,7 @@
           "x-deserialize-default-on-null": true
         },
         "sessionId": {
-          "description": "The session to resolve options for.\n\nOptional. Omitted and `null` are equivalent and mean a new session. When present,\nthe Agent returns what `session/resume` with the same `cwd` and\n`additionalDirectories` would return, with the same `cwd` rules. A session the\nAgent does not know gets `-32002`.",
+          "description": "An existing session to get options for.\n\nOptional. Omitted and `null` are equivalent and mean a new session. When present,\nthe Agent returns what `session/resume` with the same `cwd` and\n`additionalDirectories` would return, with the same `cwd` rules. If the session\ndoes not exist, the Agent MUST respond with `-32002`.",
           "anyOf": [
             {
               "$ref": "#/$defs/SessionId"
@@ -10833,7 +10975,7 @@
           ]
         },
         "configOptions": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nInitial values for the resumed session's configuration options.\n\nClients MUST send `configOptions` only when the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe session's restored values.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup. It applies the entries\nbefore it replays history for `replayFrom` and before it responds.\n\nThe Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate\n`configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does\nnot match the option, or the option does not accept the value at that point.\n\nThe response reports the resulting values in `configOptions`. The Agent SHOULD NOT\nsend `config_option_update` notifications for these entries on the requesting\nconnection. If the session is active on other connections, the Agent SHOULD send\n`config_option_update` on those connections.",
+          "description": "Initial values for the resumed session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe session's restored values.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup. It applies the entries\nbefore it replays history for `replayFrom` and before it responds.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) if an entry does not\nmatch the schema or two entries have the same `configId`. It MUST ignore an entry if\nthe `configId` is unknown, the `type` does not match the option, or the option does\nnot accept the value at that point.\n\nThe Agent MUST return the values the session actually has in `configOptions` in the\nresponse. It SHOULD NOT send `config_option_update` notifications for these entries on\nthe requesting connection. If the session is active on other connections, the Agent\nSHOULD send `config_option_update` on those connections.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"

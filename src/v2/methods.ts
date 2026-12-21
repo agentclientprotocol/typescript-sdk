@@ -30,10 +30,19 @@ export const methods = {
       list: schema.AGENT_METHODS.session_list,
       delete: schema.AGENT_METHODS.session_delete,
       fork: schema.AGENT_METHODS.session_fork,
+      /**
+       * Permanently removes history after an announced cursor. Use a cursor
+       * with `capabilities.rewind`. Apply `session_rewound` when it arrives
+       * and wait for success before sending an edited prompt.
+       */
       rewind: schema.AGENT_METHODS.session_rewind,
       archive: schema.AGENT_METHODS.session_archive,
       unarchive: schema.AGENT_METHODS.session_unarchive,
       status: schema.AGENT_METHODS.session_status,
+      /**
+       * Previews options and commands without opening a session.
+       * Requires `capabilities.session.options`.
+       */
       options: schema.AGENT_METHODS.session_options,
       setTitle: schema.AGENT_METHODS.session_set_title,
       resume: schema.AGENT_METHODS.session_resume,

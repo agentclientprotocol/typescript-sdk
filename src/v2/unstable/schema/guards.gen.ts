@@ -136,9 +136,9 @@ const zGuardAvailableCommandInputText = validate.zTextCommandInput.and(
 const zGuardStateUpdateRunning = validate.zRunningStateUpdate.and(
   z.object({ state: z.literal("running") }),
 );
-const zGuardStateUpdateIdle = validate.zIdleStateUpdate
-  .and(z.object({ usage: validate.zUsage.nullish() }))
-  .and(z.object({ state: z.literal("idle") }));
+const zGuardStateUpdateIdle = validate.zIdleStateUpdate.and(
+  z.object({ state: z.literal("idle") }),
+);
 const zGuardStateUpdateRequiresAction = validate.zRequiresActionStateUpdate.and(
   z.object({ state: z.literal("requires_action") }),
 );
@@ -239,7 +239,12 @@ const zGuardSessionUpdateSessionInfoUpdate = validate.zSessionInfoUpdate.and(
   z.object({ sessionUpdate: z.literal("session_info_update") }),
 );
 const zGuardSessionUpdateUsageUpdate = validate.zUsageUpdate
-  .and(z.object({ cost: validate.zCost.nullish() }))
+  .and(
+    z.object({
+      cost: validate.zCost.nullish(),
+      cumulativeUsage: validate.zCumulativeUsage.nullish(),
+    }),
+  )
   .and(z.object({ sessionUpdate: z.literal("usage_update") }));
 const zGuardSessionUpdateNotice = validate.zNotice.and(
   z.object({ sessionUpdate: z.literal("notice") }),
@@ -263,6 +268,9 @@ const zGuardSessionUpdateCursorUpdate = validate.zCursorUpdate
   .and(z.object({ sessionUpdate: z.literal("cursor_update") }));
 const zGuardSessionUpdateSessionRewound = validate.zSessionRewound.and(
   z.object({ sessionUpdate: z.literal("session_rewound") }),
+);
+const zGuardSessionUpdateTokenUsage = validate.zTokenUsage.and(
+  z.object({ sessionUpdate: z.literal("token_usage") }),
 );
 const zGuardSessionUpdateSubagentUpdate = validate.zSubagentUpdate
   .and(
@@ -384,19 +392,14 @@ const zGuardCreateElicitationResponseCancel = z.object({
  */
 export type RequestPermissionSubject = types.RequestPermissionSubject;
 /**
- * Validated type guards for `RequestPermissionSubject`'s known variants.
+ * Type guards for `RequestPermissionSubject`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const RequestPermissionSubject = {
   /** Narrow to the `tool_call` variant, validating its payload. */
@@ -420,11 +423,12 @@ export const RequestPermissionSubject = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.RequestPermissionSubject,
@@ -446,19 +450,14 @@ export const RequestPermissionSubject = {
  */
 export type ToolCallContent = types.ToolCallContent;
 /**
- * Validated type guards for `ToolCallContent`'s known variants.
+ * Type guards for `ToolCallContent`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const ToolCallContent = {
   /** Narrow to the `content` variant, validating its payload. */
@@ -500,11 +499,12 @@ export const ToolCallContent = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.ToolCallContent,
@@ -535,19 +535,14 @@ export const ToolCallContent = {
  */
 export type ContentBlock = types.ContentBlock;
 /**
- * Validated type guards for `ContentBlock`'s known variants.
+ * Type guards for `ContentBlock`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const ContentBlock = {
   /** Narrow to the `text` variant, validating its payload. */
@@ -611,11 +606,12 @@ export const ContentBlock = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.ContentBlock,
@@ -645,19 +641,14 @@ export const ContentBlock = {
  */
 export type DiffChange = types.DiffChange;
 /**
- * Validated type guards for `DiffChange`'s known variants.
+ * Type guards for `DiffChange`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const DiffChange = {
   /** Narrow to the `add` variant, validating its payload. */
@@ -716,11 +707,12 @@ export const DiffChange = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `operation` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `operation`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.DiffChange,
@@ -759,19 +751,14 @@ export const DiffChange = {
  */
 export type CreateElicitationRequest = types.CreateElicitationRequest;
 /**
- * Validated type guards for `CreateElicitationRequest`'s known variants.
+ * Type guards for `CreateElicitationRequest`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const CreateElicitationRequest = {
   /** Narrow to the `form` variant, validating its payload. */
@@ -797,11 +784,12 @@ export const CreateElicitationRequest = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `mode` tag matches no known variant, with a valid payload.
+   * Checks for a custom or future variant with an unrecognized `mode`
+   * value and valid required fields.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.CreateElicitationRequest,
@@ -829,19 +817,14 @@ export const CreateElicitationRequest = {
  */
 export type ElicitationPropertySchema = types.ElicitationPropertySchema;
 /**
- * Validated type guards for `ElicitationPropertySchema`'s known variants.
+ * Type guards for `ElicitationPropertySchema`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const ElicitationPropertySchema = {
   /** Narrow to the `string` variant, validating its payload. */
@@ -895,11 +878,12 @@ export const ElicitationPropertySchema = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.ElicitationPropertySchema,
@@ -919,19 +903,14 @@ export const ElicitationPropertySchema = {
  */
 export type MultiSelectItems = types.MultiSelectItems;
 /**
- * Validated type guards for `MultiSelectItems`'s known variants.
+ * Type guards for `MultiSelectItems`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const MultiSelectItems = {
   /** Narrow to the `string` variant, validating its payload. */
@@ -955,11 +934,12 @@ export const MultiSelectItems = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.MultiSelectItems,
@@ -978,19 +958,14 @@ export const MultiSelectItems = {
  */
 export type AuthMethod = types.AuthMethod;
 /**
- * Validated type guards for `AuthMethod`'s known variants.
+ * Type guards for `AuthMethod`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const AuthMethod = {
   /** Narrow to the `terminal` variant, validating its payload. */
@@ -1014,11 +989,12 @@ export const AuthMethod = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant, with a valid payload.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value and valid required fields.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.AuthMethod,
@@ -1040,19 +1016,14 @@ export const AuthMethod = {
  */
 export type SessionConfigOption = types.SessionConfigOption;
 /**
- * Validated type guards for `SessionConfigOption`'s known variants.
+ * Type guards for `SessionConfigOption`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const SessionConfigOption = {
   /** Narrow to the `select` variant, validating its payload. */
@@ -1084,11 +1055,12 @@ export const SessionConfigOption = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant, with a valid payload.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value and valid required fields.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.SessionConfigOption,
@@ -1116,19 +1088,14 @@ export const SessionConfigOption = {
  */
 export type AvailableCommand = types.AvailableCommand;
 /**
- * Validated type guards for `AvailableCommand`'s known variants.
+ * Type guards for `AvailableCommand`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const AvailableCommand = {
   /** Narrow to the `command` variant, validating its payload. */
@@ -1152,11 +1119,12 @@ export const AvailableCommand = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant, with a valid payload.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value and valid required fields.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.AvailableCommand,
@@ -1178,19 +1146,14 @@ export const AvailableCommand = {
  */
 export type AvailableCommandInput = types.AvailableCommandInput;
 /**
- * Validated type guards for `AvailableCommandInput`'s known variants.
+ * Type guards for `AvailableCommandInput`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const AvailableCommandInput = {
   /** Narrow to the `text` variant, validating its payload. */
@@ -1204,11 +1167,12 @@ export const AvailableCommandInput = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.AvailableCommandInput,
@@ -1264,19 +1228,14 @@ export const AvailableCommandInput = {
  */
 export type StateUpdate = types.StateUpdate;
 /**
- * Validated type guards for `StateUpdate`'s known variants.
+ * Type guards for `StateUpdate`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const StateUpdate = {
   /** Narrow to the `running` variant, validating its payload. */
@@ -1320,11 +1279,12 @@ export const StateUpdate = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `state` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `state`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.StateUpdate,
@@ -1352,19 +1312,14 @@ export const StateUpdate = {
  */
 export type BackgroundWork = types.BackgroundWork;
 /**
- * Validated type guards for `BackgroundWork`'s known variants.
+ * Type guards for `BackgroundWork`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const BackgroundWork = {
   /** Narrow to the `terminal` variant, validating its payload. */
@@ -1398,11 +1353,12 @@ export const BackgroundWork = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.BackgroundWork,
@@ -1428,19 +1384,14 @@ export const BackgroundWork = {
  */
 export type IdleStateUpdate = types.IdleStateUpdate;
 /**
- * Validated type guards for `IdleStateUpdate`'s known variants.
+ * Type guards for `IdleStateUpdate`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const IdleStateUpdate = {
   /** Narrow to the `end_turn` variant, validating its payload. */
@@ -1448,7 +1399,7 @@ export const IdleStateUpdate = {
     value: types.IdleStateUpdate,
   ): value is { stopReason: "end_turn" } & Pick<
     types.IdleStateUpdate,
-    "usage" | "background" | "_meta" | "stopReason"
+    "background" | "_meta" | "stopReason"
   > {
     return (
       tagOf(value, "stopReason") === "end_turn" &&
@@ -1461,7 +1412,7 @@ export const IdleStateUpdate = {
     value: types.IdleStateUpdate,
   ): value is { stopReason: "max_tokens" } & Pick<
     types.IdleStateUpdate,
-    "usage" | "background" | "_meta" | "stopReason"
+    "background" | "_meta" | "stopReason"
   > {
     return (
       tagOf(value, "stopReason") === "max_tokens" &&
@@ -1474,7 +1425,7 @@ export const IdleStateUpdate = {
     value: types.IdleStateUpdate,
   ): value is { stopReason: "max_turn_requests" } & Pick<
     types.IdleStateUpdate,
-    "usage" | "background" | "_meta" | "stopReason"
+    "background" | "_meta" | "stopReason"
   > {
     return (
       tagOf(value, "stopReason") === "max_turn_requests" &&
@@ -1487,7 +1438,7 @@ export const IdleStateUpdate = {
     value: types.IdleStateUpdate,
   ): value is { stopReason: "refusal" } & Pick<
     types.IdleStateUpdate,
-    "usage" | "background" | "_meta" | "stopReason"
+    "background" | "_meta" | "stopReason"
   > {
     return (
       tagOf(value, "stopReason") === "refusal" &&
@@ -1500,7 +1451,7 @@ export const IdleStateUpdate = {
     value: types.IdleStateUpdate,
   ): value is { stopReason: "cancelled" } & Pick<
     types.IdleStateUpdate,
-    "usage" | "background" | "_meta" | "stopReason"
+    "background" | "_meta" | "stopReason"
   > {
     return (
       tagOf(value, "stopReason") === "cancelled" &&
@@ -1512,10 +1463,7 @@ export const IdleStateUpdate = {
   isError(
     value: types.IdleStateUpdate,
   ): value is (types.ErrorStopReason & { stopReason: "error" }) &
-    Pick<
-      types.IdleStateUpdate,
-      "usage" | "background" | "_meta" | "stopReason"
-    > {
+    Pick<types.IdleStateUpdate, "background" | "_meta" | "stopReason"> {
     return (
       tagOf(value, "stopReason") === "error" &&
       zGuardIdleStateUpdateError.safeParse(value).success
@@ -1527,7 +1475,7 @@ export const IdleStateUpdate = {
     value: types.IdleStateUpdate,
   ): value is { stopReason?: null } & Pick<
     types.IdleStateUpdate,
-    "usage" | "background" | "_meta" | "stopReason"
+    "background" | "_meta" | "stopReason"
   > {
     return (
       (tagOf(value, "stopReason") === null ||
@@ -1537,11 +1485,12 @@ export const IdleStateUpdate = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `stopReason` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `stopReason`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.IdleStateUpdate,
@@ -1549,10 +1498,7 @@ export const IdleStateUpdate = {
     | { stopReason: `_${string}`; [key: string]: unknown }
     | types.UnknownVariant<{ stopReason: string; [key: string]: unknown }>
   ) &
-    Pick<
-      types.IdleStateUpdate,
-      "usage" | "background" | "_meta" | "stopReason"
-    > {
+    Pick<types.IdleStateUpdate, "background" | "_meta" | "stopReason"> {
     const tag = tagOf(value, "stopReason");
     return (
       typeof tag === "string" &&
@@ -1577,19 +1523,14 @@ export const IdleStateUpdate = {
  */
 export type SessionUpdate = types.SessionUpdate;
 /**
- * Validated type guards for `SessionUpdate`'s known variants.
+ * Type guards for `SessionUpdate`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const SessionUpdate = {
   /** Narrow to the `user_message_chunk` variant, validating its payload. */
@@ -1846,6 +1787,16 @@ export const SessionUpdate = {
     );
   },
 
+  /** Narrow to the `token_usage` variant, validating its payload. */
+  isTokenUsage(
+    value: types.SessionUpdate,
+  ): value is types.TokenUsage & { sessionUpdate: "token_usage" } {
+    return (
+      tagOf(value, "sessionUpdate") === "token_usage" &&
+      zGuardSessionUpdateTokenUsage.safeParse(value).success
+    );
+  },
+
   /** Narrow to the `subagent_update` variant, validating its payload. */
   isSubagentUpdate(
     value: types.SessionUpdate,
@@ -1879,11 +1830,12 @@ export const SessionUpdate = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `sessionUpdate` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `sessionUpdate`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.SessionUpdate,
@@ -1916,6 +1868,7 @@ export const SessionUpdate = {
         "subagent_update",
         "terminal_output_chunk",
         "terminal_update",
+        "token_usage",
         "tool_call_content_chunk",
         "tool_call_update",
         "usage_update",
@@ -1931,19 +1884,14 @@ export const SessionUpdate = {
  */
 export type PlanUpdateContent = types.PlanUpdateContent;
 /**
- * Validated type guards for `PlanUpdateContent`'s known variants.
+ * Type guards for `PlanUpdateContent`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const PlanUpdateContent = {
   /** Narrow to the `items` variant, validating its payload. */
@@ -1967,11 +1915,12 @@ export const PlanUpdateContent = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant, with a valid payload.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value and valid required fields.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.PlanUpdateContent,
@@ -2005,19 +1954,14 @@ export const PlanUpdateContent = {
  */
 export type CursorAnchor = types.CursorAnchor;
 /**
- * Validated type guards for `CursorAnchor`'s known variants.
+ * Type guards for `CursorAnchor`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  *
  * @experimental
  */
@@ -2083,11 +2027,12 @@ export const CursorAnchor = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.CursorAnchor,
@@ -2119,19 +2064,14 @@ export const CursorAnchor = {
  */
 export type McpServer = types.McpServer;
 /**
- * Validated type guards for `McpServer`'s known variants.
+ * Type guards for `McpServer`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const McpServer = {
   /** Narrow to the `http` variant, validating its payload. */
@@ -2163,11 +2103,12 @@ export const McpServer = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.McpServer,
@@ -2180,35 +2121,25 @@ export const McpServer = {
 } as const;
 
 /**
- * **UNSTABLE**
+ * An initial value for a config option, sent in `configOptions` on a session setup request.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * An entry has the parameters of `session/set_config_option` without `sessionId`. The Agent
+ * MUST ignore an entry with an unknown `configId`, a `type` that does not match the option,
+ * or a value that is not allowed. Unlike `session/set_config_option`, it does not reject the
+ * request.
  *
- * An initial value for a config option, sent on session setup requests.
- *
- * Same shape as `session/set_config_option` without `sessionId`. Unlike
- * `session/set_config_option`, an unknown `configId`, a `type` that does not match the
- * option, or a value that is not allowed is ignored instead of rejected.
- *
- * @experimental
+ * See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#initial-values)
  */
 export type InitialSessionConfigOption = types.InitialSessionConfigOption;
 /**
- * Validated type guards for `InitialSessionConfigOption`'s known variants.
+ * Type guards for `InitialSessionConfigOption`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
- *
- * @experimental
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const InitialSessionConfigOption = {
   /** Narrow to the `id` variant, validating its payload. */
@@ -2234,11 +2165,12 @@ export const InitialSessionConfigOption = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant, with a valid payload.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value and valid required fields.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.InitialSessionConfigOption,
@@ -2263,19 +2195,14 @@ export const InitialSessionConfigOption = {
  */
 export type ReplayFrom = types.ReplayFrom;
 /**
- * Validated type guards for `ReplayFrom`'s known variants.
+ * Type guards for `ReplayFrom`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const ReplayFrom = {
   /** Narrow to the `start` variant, validating its payload. */
@@ -2289,11 +2216,12 @@ export const ReplayFrom = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.ReplayFrom,
@@ -2319,19 +2247,14 @@ export const ReplayFrom = {
  */
 export type SetSessionConfigOptionRequest = types.SetSessionConfigOptionRequest;
 /**
- * Validated type guards for `SetSessionConfigOptionRequest`'s known variants.
+ * Type guards for `SetSessionConfigOptionRequest`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const SetSessionConfigOptionRequest = {
   /** Narrow to the `id` variant, validating its payload. */
@@ -2363,11 +2286,12 @@ export const SetSessionConfigOptionRequest = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `type` tag matches no known variant, with a valid payload.
+   * Checks for a custom or future variant with an unrecognized `type`
+   * value and valid required fields.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.SetSessionConfigOptionRequest,
@@ -2393,19 +2317,14 @@ export const SetSessionConfigOptionRequest = {
  */
 export type RequestPermissionOutcome = types.RequestPermissionOutcome;
 /**
- * Validated type guards for `RequestPermissionOutcome`'s known variants.
+ * Type guards for `RequestPermissionOutcome`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const RequestPermissionOutcome = {
   /** Narrow to the `cancelled` variant, validating its payload. */
@@ -2429,11 +2348,12 @@ export const RequestPermissionOutcome = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `outcome` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `outcome`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.RequestPermissionOutcome,
@@ -2450,19 +2370,14 @@ export const RequestPermissionOutcome = {
  */
 export type CreateElicitationResponse = types.CreateElicitationResponse;
 /**
- * Validated type guards for `CreateElicitationResponse`'s known variants.
+ * Type guards for `CreateElicitationResponse`.
  *
- * Each guard validates the variant's payload, not just its discriminant
- * tag: a malformed known variant (right tag, wrong payload) matches no
- * guard — mirroring wire validation, which rejects such values instead
- * of classifying them as custom.
+ * Each guard checks the variant's fields. A known tag with invalid
+ * fields matches no guard, including `isCustom`.
  *
- * Guards check the value as given: fields that wire deserialization
- * salvages to a default (e.g. a malformed `_meta`) are only normalized
- * by parsing, and for ambiguous raw shapes (a known tag combined with
- * another variant's payload) guards are conservative where wire parsing
- * may still accept the value — narrow wire-parsed values when exact
- * parity matters.
+ * Use these guards on values the SDK has parsed. The parser can
+ * supply defaults or resolve ambiguous input. Guards check the value
+ * as given, so raw input can fail a check even if parsing succeeds.
  */
 export const CreateElicitationResponse = {
   /** Narrow to the `accept` variant, validating its payload. */
@@ -2503,11 +2418,12 @@ export const CreateElicitationResponse = {
   },
 
   /**
-   * Narrow to a custom or future variant: the `action` tag matches no known variant.
+   * Checks for a custom or future variant with an unrecognized `action`
+   * value.
    *
-   * TypeScript keeps the known variants in the narrowed union (they are
-   * structural subtypes of the catch-all), so read vendor payload keys
-   * via a widening cast: `(value as Record<string, unknown>).someKey`.
+   * TypeScript can still include known variants after this check. Read
+   * extra fields with `(value as Record<string, unknown>).someKey` and
+   * check the field's type before using it.
    */
   isCustom(
     value: types.CreateElicitationResponse,

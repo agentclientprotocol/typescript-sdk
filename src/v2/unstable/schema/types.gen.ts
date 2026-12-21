@@ -2182,17 +2182,11 @@ export type SessionCapabilities = {
    */
   status?: SessionStatusCapabilities | null;
   /**
-   * **UNSTABLE**
-   *
-   * This capability is not part of the spec yet, and may be removed or changed at any point.
-   *
    * Whether the Agent supports `session/options`.
    *
    * Optional. Omitted or `null` both mean the Agent does not advertise support.
    * Supplying `{}` means the Agent supports `session/options` and accepts initial
    * config option values on session setup requests.
-   *
-   * @experimental
    */
   options?: SessionOptionsCapabilities | null;
   /**
@@ -2681,16 +2675,12 @@ export type SessionStatusCapabilities = {
 };
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Capabilities for the `session/options` method.
  *
  * Supplying `{}` means the Agent supports `session/options` and accepts initial config
  * option values on session setup requests.
  *
- * @experimental
+ * See protocol docs: [Checking support](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#checking-support)
  */
 export type SessionOptionsCapabilities = {
   /**
@@ -4112,7 +4102,10 @@ export type ForkSessionResponse = {
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Response from rewinding a session.
+ * Confirms that `session/rewind` completed.
+ *
+ * The preceding `session_rewound` update identifies the cursor.
+ * The result is an empty object unless the Agent includes `_meta`.
  *
  * @experimental
  */
@@ -4606,58 +4599,6 @@ export type ErrorStopReason = {
 };
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
- * Token usage for the foreground work that just completed, not cumulative for the session.
- *
- * @experimental
- */
-export type Usage = {
-  /**
-   * Sum of all token types for the completed work.
-   */
-  totalTokens: number;
-  /**
-   * Input tokens for the completed work.
-   */
-  inputTokens: number;
-  /**
-   * Output tokens for the completed work.
-   */
-  outputTokens: number;
-  /**
-   * Thought/reasoning tokens for the completed work.
-   *
-   * Omitted and `null` are equivalent and mean the count is not reported.
-   */
-  thoughtTokens?: number | null;
-  /**
-   * Cache read tokens for the completed work.
-   *
-   * Omitted and `null` are equivalent and mean the count is not reported.
-   */
-  cachedReadTokens?: number | null;
-  /**
-   * Cache write tokens for the completed work.
-   *
-   * Omitted and `null` are equivalent and mean the count is not reported.
-   */
-  cachedWriteTokens?: number | null;
-  /**
-   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
-   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
-   * Implementations MUST NOT assign meaning to keys they do not recognize.
-   *
-   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
-   */
-  _meta?: {
-    [key: string]: unknown;
-  } | null;
-};
-
-/**
  * No foreground work is active. Background activity may continue.
  *
  * Agents SHOULD include a `stopReason` when the idle transition ends foreground
@@ -4713,20 +4654,6 @@ export type IdleStateUpdate = (
       stopReason?: null;
     }
 ) & {
-  /**
-   * **UNSTABLE**
-   *
-   * This capability is not part of the spec yet, and may be removed or changed at any point.
-   *
-   * Token usage for completed foreground work.
-   *
-   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting token
-   * usage for this state update. A repeated or resume snapshot that carries it MUST NOT
-   * be counted as additional usage.
-   *
-   * @experimental
-   */
-  usage?: Usage | null;
   /**
    * Work running independently of foreground work, as a complete snapshot.
    *
@@ -4831,21 +4758,17 @@ export type UnknownStateUpdate = {
 };
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Response from `session/options`.
  *
- * The result is a snapshot. The options a session actually starts with are the ones in
- * the session setup response.
+ * The response is a snapshot. The options a session actually starts with are the ones
+ * in the session setup response.
  *
- * @experimental
+ * See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#querying-options)
  */
 export type SessionOptionsResponse = {
   /**
-   * The config options the session would start with, with the same rules as on
-   * `NewSessionResponse`.
+   * The config options the session would start with. They follow the same rules as
+   * `configOptions` in the `session/new` response.
    *
    * Optional. Omitted or empty means no config options are advertised.
    * Senders MUST use an array, not `null`.
@@ -4857,9 +4780,9 @@ export type SessionOptionsResponse = {
    * Optional. Omitted or empty means no commands are advertised.
    * Senders MUST use an array, not `null`.
    *
-   * Advisory. Agents MAY return a partial list. Clients MUST use the commands from the
-   * `session/new` or `session/resume` response and later `available_commands_update`
-   * notifications for the session itself.
+   * The list is advisory. Agents MAY return a partial list. Clients MUST use the
+   * commands from the `session/new` or `session/resume` response and later
+   * `available_commands_update` notifications for the session itself.
    */
   availableCommands?: Array<AvailableCommand>;
   /**
@@ -5183,6 +5106,9 @@ export type SessionUpdate =
     })
   | (SessionRewound & {
       sessionUpdate: "session_rewound";
+    })
+  | (TokenUsage & {
+      sessionUpdate: "token_usage";
     })
   | (SubagentUpdate & {
       sessionUpdate: "subagent_update";
@@ -5895,6 +5821,195 @@ export type Cost = {
 };
 
 /**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * The running total of tokens for a session and its subagents.
+ *
+ * It has the same token count fields as `Usage`. The optional `models` list splits
+ * the total by model.
+ *
+ * The total covers the model calls that the Agent knows of for the session and its
+ * subagents, counted from a point the Agent chooses. Agents MUST NOT include sessions
+ * other than this session and its subagents. A value lower than the previous one
+ * means the Agent reset its total.
+ *
+ * Each value replaces the previous one as a whole. Clients MUST NOT add up successive
+ * values, add `token_usage` values to them, or add a child session's value to an
+ * ancestor's, which already includes it.
+ *
+ * See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
+ *
+ * @experimental
+ */
+export type CumulativeUsage = {
+  /**
+   * All tokens processed: input plus output.
+   *
+   * Required and non-null. An Agent that sends both `inputTokens` and `outputTokens`
+   * MUST send a `totalTokens` equal to their sum.
+   */
+  totalTokens: number;
+  /**
+   * All input tokens, including cached input. Part of `totalTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   * Agents SHOULD send it when they know it.
+   */
+  inputTokens?: number | null;
+  /**
+   * All generated tokens, including reasoning. Part of `totalTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   * Agents SHOULD send it when they know it.
+   */
+  outputTokens?: number | null;
+  /**
+   * Output tokens spent on thoughts or reasoning. Part of `outputTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   */
+  thoughtTokens?: number | null;
+  /**
+   * Input tokens read from the prompt cache. Part of `inputTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   */
+  cachedReadTokens?: number | null;
+  /**
+   * Input tokens written to the prompt cache. Part of `inputTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   */
+  cachedWriteTokens?: number | null;
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+  /**
+   * The total, split by model.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting the
+   * split. Each model has one entry, and Agents MUST NOT count the same tokens in more
+   * than one entry. The entries add up to the total, or to less when the Agent does not
+   * know which model used some of the tokens.
+   */
+  models?: Array<ModelUsage> | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * One model's part of the running total in `cumulativeUsage`.
+ *
+ * See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
+ *
+ * @experimental
+ */
+export type ModelUsage = {
+  /**
+   * The model that processed these tokens.
+   *
+   * Agents SHOULD send the identifier used for the calls, such as the provider's model
+   * ID. A display name or an alias is not that identifier.
+   */
+  model: string;
+  /**
+   * This model's part of the total.
+   */
+  usage: Usage;
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Token counts.
+ *
+ * `totalTokens` is the only required count. Every other count is a part of a larger
+ * one. `inputTokens` and `outputTokens` are parts of `totalTokens`, the two cache
+ * counts are parts of `inputTokens`, and `thoughtTokens` is a part of `outputTokens`.
+ * A count includes its parts whether or not the Agent sends them.
+ *
+ * Tokens of every kind count toward these fields, including image and audio tokens.
+ *
+ * See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
+ *
+ * @experimental
+ */
+export type Usage = {
+  /**
+   * All tokens processed: input plus output.
+   *
+   * Required and non-null. An Agent that sends both `inputTokens` and `outputTokens`
+   * MUST send a `totalTokens` equal to their sum.
+   */
+  totalTokens: number;
+  /**
+   * All input tokens, including cached input. Part of `totalTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   * Agents SHOULD send it when they know it.
+   */
+  inputTokens?: number | null;
+  /**
+   * All generated tokens, including reasoning. Part of `totalTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   * Agents SHOULD send it when they know it.
+   */
+  outputTokens?: number | null;
+  /**
+   * Output tokens spent on thoughts or reasoning. Part of `outputTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   */
+  thoughtTokens?: number | null;
+  /**
+   * Input tokens read from the prompt cache. Part of `inputTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   */
+  cachedReadTokens?: number | null;
+  /**
+   * Input tokens written to the prompt cache. Part of `inputTokens`.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting this count.
+   */
+  cachedWriteTokens?: number | null;
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
  * Context window and cost update for a session.
  *
  * Omitted fields leave the last reported values unchanged. `null` clears the
@@ -5920,6 +6035,19 @@ export type UsageUpdate = {
    * Omitted leaves the last reported cost unchanged. `null` clears it. A value replaces it.
    */
   cost?: Cost | null;
+  /**
+   * **UNSTABLE**
+   *
+   * This capability is not part of the spec yet, and may be removed or changed at any point.
+   *
+   * Running total of tokens for the session and its subagents.
+   *
+   * Omitted leaves the last reported total unchanged. `null` clears it. A value replaces it
+   * as a whole.
+   *
+   * @experimental
+   */
+  cumulativeUsage?: CumulativeUsage | null;
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted leaves the stored metadata unchanged. `null`
@@ -6201,10 +6329,11 @@ export type CursorCapabilities = {
    */
   fork?: CursorForkCapabilities | null;
   /**
-   * Permits the Client to rewind the session to this cursor with `session/rewind`.
+   * The Agent accepts this cursor for `session/rewind`.
    *
-   * Omitted and `null` are equivalent and mean unsupported. An object (including `{}`)
-   * means supported.
+   * Optional. An object, including `{}`, advertises support. Omitting
+   * `rewind` or setting it to `null` means the Client cannot request a
+   * rewind at this cursor.
    */
   rewind?: CursorRewindCapabilities | null;
   /**
@@ -6248,11 +6377,13 @@ export type CursorForkCapabilities = {
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Capability to rewind the session to a cursor with `session/rewind`.
+ * Indicates that the Client can request `session/rewind` at this cursor.
  *
- * Supplying `{}` advertises support. An omitted or `null` `rewind` does not.
- * Agents MUST only advertise it to a Client that advertised the
- * `session.rewind` Client capability.
+ * The Agent MUST NOT advertise `capabilities.rewind` on a cursor unless
+ * the Client advertised `capabilities.session.rewind` during initialization.
+ * The Agent can initiate a rewind even if the cursor lacks this capability.
+ *
+ * See [Checking support](https://agentclientprotocol.com/protocol/v2/draft/session-rewind#checking-support).
  *
  * @experimental
  */
@@ -6488,33 +6619,83 @@ export type CursorUpdate = {
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Reports that the Agent rewound the session to a session cursor.
+ * Reports a rewind to a previously announced cursor (`session_rewound`).
  *
- * The Agent MUST send this update for every rewind, on each connection where
- * the session is active and the Client advertised the `session.rewind` Client
- * capability. That covers a rewind the Client requested with `session/rewind`
- * and one the Agent started on its own. For a `session/rewind` request, the
- * Agent MUST send it before the response.
+ * The Agent MUST send this update for every rewind on each connection where
+ * the session is active and the Client advertised `capabilities.session.rewind`.
+ * This includes rewinds the Agent initiates. For `session/rewind`, the Agent
+ * MUST send the update before the success response.
  *
- * A Client that receives it removes every entity after the cursor's position
- * from its copy of the session.
- * The rewind invalidates the cursor that the update names and every cursor
- * anchored to a removed entity. The Agent sends no `cursor_update` for them.
- * After this update, the Agent MUST NOT send an update for a removed entity.
+ * The Client removes every entity after the cursor. It discards the named
+ * cursor and every cursor anchored to a removed entity. The Agent sends no
+ * separate `cursor_update` for those cursors. After `session_rewound`, the
+ * Agent MUST NOT send updates for removed entities.
  *
- * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ * See [Applying a rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind#applying-a-rewind).
  *
  * @experimental
  */
 export type SessionRewound = {
   /**
-   * The cursor that names the rewind point. The Agent removed the session's
-   * history after this cursor's position.
+   * The ID of the cursor at the rewind point.
    *
-   * The cursor does not need to advertise `capabilities.rewind` when the Agent
-   * started the rewind on its own.
+   * If the Agent initiated the rewind, the cursor does not need to
+   * advertise `capabilities.rewind`.
    */
   cursorId: CursorId;
+  /**
+   * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
+   * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
+   * Implementations MUST NOT assign meaning to keys they do not recognize.
+   *
+   * See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/draft/extensibility)
+   */
+  _meta?: {
+    [key: string]: unknown;
+  } | null;
+};
+
+/**
+ * **UNSTABLE**
+ *
+ * This capability is not part of the spec yet, and may be removed or changed at any point.
+ *
+ * Reports the tokens that a completed model call used.
+ *
+ * Each update reports new usage. Agents MUST NOT report the same tokens in more than
+ * one update, and MUST NOT include estimates. Agents SHOULD send one update for each
+ * model call. An Agent that only knows the combined usage of several calls MAY report
+ * them in one update.
+ *
+ * An Agent reports a model call on the session that made it. A child session's calls
+ * are sent with the child's `sessionId` and are not repeated on its parent.
+ *
+ * This update is not part of session history. Agents SHOULD NOT send it again
+ * when `session/resume` replays history.
+ *
+ * No Client capability is required, and Clients MAY ignore this update.
+ *
+ * See the [Token Usage RFD](https://agentclientprotocol.com/rfds/token-usage).
+ *
+ * @experimental
+ */
+export type TokenUsage = {
+  /**
+   * The token counts that this update reports.
+   */
+  usage: Usage;
+  /**
+   * The model that processed these tokens. An update that has a `model` covers calls
+   * to that model only.
+   *
+   * Optional. Omitted and `null` are equivalent and mean the Agent is not reporting the
+   * model. Agents SHOULD send it when they know which model processed the tokens.
+   *
+   * Agents SHOULD send the identifier used for the call, such as the provider's model
+   * ID. A display name or an alias is not that identifier. Clients use `model` as a
+   * label and do not parse it.
+   */
+  model?: string | null;
   /**
    * The _meta property is reserved by ACP to allow Clients and Agents to attach additional
    * metadata to their interactions. Omitted and `null` are equivalent and mean no metadata.
@@ -7135,10 +7316,11 @@ export type ClientSessionCapabilities = {
    */
   commands?: CommandsCapabilities | null;
   /**
-   * Support for `session_rewound` session updates.
+   * The Client handles `session_rewound` updates, including rewinds the
+   * Agent initiates.
    *
-   * Optional. Omitted and `null` are equivalent and mean the Client does not advertise support.
-   * Supplying `{}` means the Client handles `session_rewound`.
+   * Optional. An object, including `{}`, advertises support. Omitting
+   * `rewind` or setting it to `null` means unsupported.
    */
   rewind?: SessionRewindCapabilities | null;
   /**
@@ -7339,15 +7521,14 @@ export type CommandsSkillCapabilities = {
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Client support for `session_rewound` session updates.
+ * Indicates that the Client applies `session_rewound` updates, including
+ * rewinds the Agent initiates.
  *
- * Supplying `{}` means the Client removes the rewound history when it receives
- * `session_rewound`. Agents MUST only send that update to a Client that
- * advertised this capability. They MUST also only advertise
- * `capabilities.rewind` on a cursor to such a Client. An Agent SHOULD NOT
- * rewind a session on its own when the Client did not advertise it.
+ * Unless the Client advertises `capabilities.session.rewind`, the Agent
+ * MUST NOT send `session_rewound` and MUST NOT advertise `capabilities.rewind`
+ * on a cursor. The Agent SHOULD NOT initiate a rewind in that case.
  *
- * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ * See [Checking support](https://agentclientprotocol.com/protocol/v2/draft/session-rewind#checking-support).
  *
  * @experimental
  */
@@ -7587,28 +7768,24 @@ export type NewSessionRequest = {
    */
   systemPrompt?: SystemPrompt | null;
   /**
-   * **UNSTABLE**
-   *
-   * This capability is not part of the spec yet, and may be removed or changed at any point.
-   *
    * Initial values for the new session's configuration options.
    *
-   * Clients MUST send `configOptions` only when the Agent advertises `session.options`.
+   * Clients MUST NOT send `configOptions` unless the Agent advertises `session.options`.
    * When they include the field, they MUST send an array. Omit it or send `[]` to use
    * the Agent's defaults for the new session.
    *
    * The Agent applies the entries in order, as if the Client had called
    * `session/set_config_option` once per entry after setup.
    *
-   * The Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate
-   * `configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does
-   * not match the option, or the option does not accept the value at that point.
+   * The Agent MUST reject the request with `-32602` (Invalid params) if an entry does not
+   * match the schema or two entries have the same `configId`. It MUST ignore an entry if
+   * the `configId` is unknown, the `type` does not match the option, or the option does
+   * not accept the value at that point.
    *
-   * The response reports the resulting values in `configOptions`. The Agent SHOULD NOT
-   * send `config_option_update` notifications for these entries. It SHOULD NOT send
-   * other `session/update` notifications caused by these entries before it responds.
-   *
-   * @experimental
+   * The Agent MUST return the values the session actually has in `configOptions` in the
+   * response. It SHOULD NOT send `config_option_update` notifications for these entries.
+   * It SHOULD NOT send other `session/update` notifications caused by these entries
+   * before it responds.
    */
   configOptions?: Array<InitialSessionConfigOption>;
   /**
@@ -7846,17 +8023,14 @@ export type SystemPrompt = {
 export type SystemPromptMode = "append" | "override" | string;
 
 /**
- * **UNSTABLE**
+ * An initial value for a config option, sent in `configOptions` on a session setup request.
  *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
+ * An entry has the parameters of `session/set_config_option` without `sessionId`. The Agent
+ * MUST ignore an entry with an unknown `configId`, a `type` that does not match the option,
+ * or a value that is not allowed. Unlike `session/set_config_option`, it does not reject the
+ * request.
  *
- * An initial value for a config option, sent on session setup requests.
- *
- * Same shape as `session/set_config_option` without `sessionId`. Unlike
- * `session/set_config_option`, an unknown `configId`, a `type` that does not match the
- * option, or a value that is not allowed is ignored instead of rejected.
- *
- * @experimental
+ * See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#initial-values)
  */
 export type InitialSessionConfigOption = (
   | {
@@ -8071,28 +8245,24 @@ export type ForkSessionRequest = {
    */
   systemPrompt?: SystemPrompt | null;
   /**
-   * **UNSTABLE**
-   *
-   * This capability is not part of the spec yet, and may be removed or changed at any point.
-   *
    * Initial values for the forked session's configuration options.
    *
-   * Clients MUST send `configOptions` only when the Agent advertises `session.options`.
+   * Clients MUST NOT send `configOptions` unless the Agent advertises `session.options`.
    * When they include the field, they MUST send an array. Omit it or send `[]` to use
    * the configuration the fork would otherwise start with.
    *
    * The Agent applies the entries in order to the fork's starting configuration, as if
    * the Client had called `session/set_config_option` once per entry after setup.
    *
-   * The Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate
-   * `configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does
-   * not match the option, or the option does not accept the value at that point.
+   * The Agent MUST reject the request with `-32602` (Invalid params) if an entry does not
+   * match the schema or two entries have the same `configId`. It MUST ignore an entry if
+   * the `configId` is unknown, the `type` does not match the option, or the option does
+   * not accept the value at that point.
    *
-   * The response reports the resulting values in `configOptions`. The Agent SHOULD NOT
-   * send `config_option_update` notifications for these entries. It SHOULD NOT send
-   * other `session/update` notifications caused by these entries before it responds.
-   *
-   * @experimental
+   * The Agent MUST return the values the session actually has in `configOptions` in the
+   * response. It SHOULD NOT send `config_option_update` notifications for these entries.
+   * It SHOULD NOT send other `session/update` notifications caused by these entries
+   * before it responds.
    */
   configOptions?: Array<InitialSessionConfigOption>;
   /**
@@ -8112,36 +8282,37 @@ export type ForkSessionRequest = {
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Request parameters for rewinding a session to a session cursor.
+ * Requests a rewind to a cursor in the active session (`session/rewind`).
  *
- * The Agent removes the session's history after the cursor's position. The
- * session keeps its ID and the history before that position. A rewind starts
- * no work and does not restore files.
+ * The Agent removes the history after the cursor and keeps the same session ID.
+ * A rewind does not restore files or start new work. The Client can send
+ * `session/prompt` after the response to continue from the remaining history.
  *
- * If foreground work is running on the session, the Agent MUST cancel it as if
- * `session/cancel` had been called, and then rewind. The Agent MUST stop
- * background work that the removed history started.
+ * Before rewinding, the Agent MUST cancel any foreground work as if the
+ * Client had sent `session/cancel`. If a removed tool call or other entity
+ * started background work, the Agent MUST stop that work.
  *
- * The Agent MUST send a `session_rewound` update before it responds.
+ * The Agent MUST send `session_rewound` before the success response.
+ * The Client applies the rewind when it receives the update.
  *
- * This method has no Agent capability. An Agent that supports it advertises
- * `capabilities.rewind` on its cursors.
+ * The Client advertises `capabilities.session.rewind` during initialization.
+ * The Agent advertises `capabilities.rewind` on each cursor it accepts.
  *
- * See the [Session Rewind RFD](https://agentclientprotocol.com/rfds/session-rewind).
+ * See [Session rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind).
  *
  * @experimental
  */
 export type RewindSessionRequest = {
   /**
-   * The ID of the session to rewind.
+   * The ID of a session active on this connection.
    */
   sessionId: SessionId;
   /**
-   * The session cursor to rewind to.
+   * The ID of the cursor at the desired position.
    *
-   * Clients MUST only send the ID of a cursor that the Agent announced on this
-   * session and that currently advertises `capabilities.rewind`. The Agent
-   * rejects any other ID with `-32602`.
+   * Clients MUST use a cursor that the Agent announced for this session
+   * and that currently advertises `capabilities.rewind`. The Agent MUST
+   * reject any other cursor with `-32602` (Invalid params).
    */
   cursorId: CursorId;
   /**
@@ -8256,41 +8427,37 @@ export type SessionStatusRequest = {
 };
 
 /**
- * **UNSTABLE**
- *
- * This capability is not part of the spec yet, and may be removed or changed at any point.
- *
  * Request parameters for `session/options`, which returns the config options a session
- * would start with, without creating or resuming a session.
+ * would start with, without creating or resuming it.
  *
  * Only available if the Agent supports the `session.options` capability.
  *
- * `session/options` MUST NOT create or resume a session, send `session/update`
- * notifications, add an entry to `session/list`, or change an existing session. Agents
- * SHOULD NOT connect to MCP servers to answer it. Agents MAY start their runtime to resolve
- * the options. The rules above still hold for it.
+ * When it answers `session/options`, the Agent MUST NOT create or resume a session, send
+ * `session/update` notifications, add an entry to `session/list`, or change an existing
+ * session. It SHOULD NOT connect to MCP servers. It MAY start a process to learn its
+ * options, and the same rules apply to that process.
  *
- * @experimental
+ * See protocol docs: [Querying options](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#querying-options)
  */
 export type SessionOptionsRequest = {
   /**
-   * The working directory to resolve options for. Must be an absolute path.
+   * The working directory the session would use. Must be an absolute path.
    */
   cwd: AbsolutePath;
   /**
-   * Workspace roots the Agent uses alongside `cwd` to determine session options.
+   * Additional workspace roots the session would use alongside `cwd`.
    *
    * If a Client includes `additionalDirectories`, it MUST send an array of absolute
    * paths. Omit the field or send `[]` to use `cwd` as the only workspace root.
    */
   additionalDirectories?: Array<AbsolutePath>;
   /**
-   * The session to resolve options for.
+   * An existing session to get options for.
    *
    * Optional. Omitted and `null` are equivalent and mean a new session. When present,
    * the Agent returns what `session/resume` with the same `cwd` and
-   * `additionalDirectories` would return, with the same `cwd` rules. A session the
-   * Agent does not know gets `-32002`.
+   * `additionalDirectories` would return, with the same `cwd` rules. If the session
+   * does not exist, the Agent MUST respond with `-32002`.
    */
   sessionId?: SessionId | null;
   /**
@@ -8402,13 +8569,9 @@ export type ResumeSessionRequest = {
    */
   systemPrompt?: SystemPrompt | null;
   /**
-   * **UNSTABLE**
-   *
-   * This capability is not part of the spec yet, and may be removed or changed at any point.
-   *
    * Initial values for the resumed session's configuration options.
    *
-   * Clients MUST send `configOptions` only when the Agent advertises `session.options`.
+   * Clients MUST NOT send `configOptions` unless the Agent advertises `session.options`.
    * When they include the field, they MUST send an array. Omit it or send `[]` to use
    * the session's restored values.
    *
@@ -8416,16 +8579,15 @@ export type ResumeSessionRequest = {
    * `session/set_config_option` once per entry after setup. It applies the entries
    * before it replays history for `replayFrom` and before it responds.
    *
-   * The Agent returns `-32602` (Invalid params) for a malformed entry or a duplicate
-   * `configId`. It MUST ignore an entry if the `configId` is unknown, the `type` does
-   * not match the option, or the option does not accept the value at that point.
+   * The Agent MUST reject the request with `-32602` (Invalid params) if an entry does not
+   * match the schema or two entries have the same `configId`. It MUST ignore an entry if
+   * the `configId` is unknown, the `type` does not match the option, or the option does
+   * not accept the value at that point.
    *
-   * The response reports the resulting values in `configOptions`. The Agent SHOULD NOT
-   * send `config_option_update` notifications for these entries on the requesting
-   * connection. If the session is active on other connections, the Agent SHOULD send
-   * `config_option_update` on those connections.
-   *
-   * @experimental
+   * The Agent MUST return the values the session actually has in `configOptions` in the
+   * response. It SHOULD NOT send `config_option_update` notifications for these entries on
+   * the requesting connection. If the session is active on other connections, the Agent
+   * SHOULD send `config_option_update` on those connections.
    */
   configOptions?: Array<InitialSessionConfigOption>;
   /**

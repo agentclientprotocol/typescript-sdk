@@ -149,6 +149,97 @@ async function finishTurn(harness: Harness, permission: number): Promise<void> {
   await until(() => idleStopReasons(harness.updates).length > idles, 10_000);
 }
 
+it("previews, applies and restores v2 session options without activating a saved session", async () => {
+  await withExampleAgent(async (h) => {
+    const { agent, updates } = h;
+    const methods = v2.methods.agent.session;
+    const { response } = await agent.initialized;
+    expect(response.capabilities?.session?.options).toEqual({});
+    const briefOption = {
+      configId: "brief",
+      type: "boolean",
+      value: true,
+    } as const;
+    await expect(
+      agent.request(methods.options, { cwd: "relative" }),
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      agent.request(methods.options, { cwd, sessionId: "unknown" }),
+    ).rejects.toMatchObject({ code: -32002 });
+    // The Agent ignores unadvertised additional directories.
+    const preview = await agent.request(methods.options, {
+      cwd,
+      additionalDirectories: ["relative"],
+    });
+    expect(preview.configOptions).toMatchObject([{ currentValue: false }]);
+    const opened = await agent.request(methods.new, {
+      cwd,
+      configOptions: [briefOption],
+    });
+    const { sessionId } = opened;
+    expect(opened.configOptions).toMatchObject([{ currentValue: true }]);
+    await agent.request(methods.close, { sessionId });
+
+    for (const configOptions of [
+      [{ ...briefOption, value: false }, briefOption],
+      [{ ...briefOption, type: "_unsupported" as const }],
+    ]) {
+      await expect(
+        agent.request(methods.resume, {
+          cwd,
+          sessionId,
+          configOptions,
+          replayFrom: { type: "start" },
+        }),
+      ).rejects.toMatchObject({ code: -32602 });
+    }
+    await expect(
+      agent.request(methods.options, { cwd: repoRoot + "other", sessionId }),
+    ).rejects.toMatchObject({ code: -32602 });
+    const saved = await agent.request(methods.options, { cwd, sessionId });
+    expect(saved.configOptions).toEqual(opened.configOptions);
+    await expect(
+      agent.request(methods.setConfigOption, { sessionId, ...briefOption }),
+    ).rejects.toMatchObject({ code: -32002 });
+    expect(updates).toEqual([]);
+
+    const resumed = await agent.request(methods.resume, {
+      cwd,
+      sessionId,
+      replayFrom: { type: "start" },
+      configOptions: [
+        { ...briefOption, configId: "removed" },
+        { configId: "brief", type: "id", value: "stale" },
+      ],
+    });
+    expect(resumed.configOptions).toEqual(saved.configOptions);
+    expect(updates.map((update) => update.sessionUpdate)).toEqual([
+      "replay_complete",
+      "session_info_update",
+      "state_update",
+    ]);
+    await agent.request(methods.prompt, {
+      sessionId,
+      prompt: [{ type: "text", text: "Hello" }],
+    });
+    await finishTurn(h, 0);
+    expect(updates.find(v2.SessionUpdate.isAgentMessage)?.content).toEqual([
+      { type: "text", text: "Hello." },
+    ]);
+
+    const changed = await agent.request(methods.setConfigOption, {
+      sessionId,
+      ...briefOption,
+      value: false,
+    });
+    expect(changed.configOptions).toEqual(preview.configOptions);
+    expect(updates.at(-1)).toMatchObject({
+      sessionUpdate: "config_option_update",
+      configOptions: changed.configOptions,
+    });
+  });
+});
+
 it("rejects unsupported v2 system prompts without creating or resuming a session", async () => {
   await withExampleAgent(async ({ agent, sessionId, updates, send }) => {
     const systemPrompt = {

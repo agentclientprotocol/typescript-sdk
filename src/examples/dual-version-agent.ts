@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 /**
- * Experimental example for the ACP v2 API.
+ * Serves either ACP v1 or v2 on a connection. The v2 Agent offers a brief
+ * greeting that Clients can preview before opening or resuming a session.
  *
  * Package consumers must opt in through
  * `@agentclientprotocol/sdk/experimental/v2`. ACP v2 is in Preview, and the
@@ -67,6 +68,7 @@ type KeyedPrompt = {
 
 type V2Session = {
   cwd: string;
+  briefGreeting: boolean;
   active: boolean;
   history: v2.SessionUpdate[];
   state: v2.StateUpdate;
@@ -82,9 +84,9 @@ type V2Session = {
   replay?: Promise<void>;
 };
 
-// No `session.mcp` transports are advertised, so `assertSupportedMcpServers`
-// rejects every MCP server a client requests.
-const V2_CAPABILITIES: v2.AgentCapabilities = { session: {} };
+// Advertising `options` covers both previews and initial values. This Agent
+// offers no MCP transports, so `assertSupportedMcpServers` rejects any server.
+const V2_CAPABILITIES: v2.AgentCapabilities = { session: { options: {} } };
 
 const v2Sessions = new Map<string, V2Session>();
 const v2Agent = v2
@@ -95,6 +97,15 @@ const v2Agent = v2
     capabilities: V2_CAPABILITIES,
   }))
   .onRequest(v2.methods.agent.auth.logout, () => {})
+  .onRequest(v2.methods.agent.session.options, ({ params }) => {
+    requireAbsoluteCwd(params.cwd);
+    // Reading saved settings does not activate the session.
+    const briefGreeting =
+      params.sessionId == null
+        ? false
+        : requireV2Session(params.sessionId, params.cwd).briefGreeting;
+    return { configOptions: greetingOptions(briefGreeting) };
+  })
   .onRequest(v2.methods.agent.session.new, ({ params }) => {
     requireAbsoluteCwd(params.cwd);
     rejectUnsupportedSystemPrompt(params.systemPrompt);
@@ -102,16 +113,18 @@ const v2Agent = v2
       params.mcpServers,
       V2_CAPABILITIES.session?.mcp,
     );
+    const briefGreeting = resolveBriefGreeting(false, params.configOptions);
     const sessionId = crypto.randomUUID();
     v2Sessions.set(sessionId, {
       cwd: params.cwd,
+      briefGreeting,
       active: true,
       history: [],
       state: { state: "idle" },
       held: [],
       promptKeys: new Map(),
     });
-    return { sessionId };
+    return { sessionId, configOptions: greetingOptions(briefGreeting) };
   })
   .onRequest(v2.methods.agent.session.list, ({ params }) => {
     if (params.cwd != null) {
@@ -132,20 +145,24 @@ const v2Agent = v2
   .onRequest(v2.methods.agent.session.resume, async ({ params, client }) => {
     requireAbsoluteCwd(params.cwd);
     rejectUnsupportedSystemPrompt(params.systemPrompt);
-    const session = requireV2Session(params.sessionId);
-    // `mcpServers` is the complete set for the resumed session; this agent
-    // advertises no MCP transports, so any server is rejected.
+    const session = requireV2Session(params.sessionId, params.cwd);
     v2.assertSupportedMcpServers(
       params.mcpServers,
       V2_CAPABILITIES.session?.mcp,
     );
-    if (session.cwd !== params.cwd) {
+    if (params.replayFrom && params.replayFrom.type !== "start") {
       throw v2.RequestError.invalidParams(
-        `Session ${params.sessionId} belongs to ${session.cwd}`,
+        { type: params.replayFrom.type },
+        `Unsupported replay cursor ${params.replayFrom.type}`,
       );
     }
 
-    if (params.replayFrom?.type === "start") {
+    // A resume can override saved settings before replay begins.
+    session.briefGreeting = resolveBriefGreeting(
+      session.briefGreeting,
+      params.configOptions,
+    );
+    if (params.replayFrom) {
       // The history up to here is replayed. A turn that is still running sends
       // its later updates through `sendV2Update`, which holds them until
       // `replay_complete` is sent.
@@ -164,17 +181,11 @@ const v2Agent = v2
           session.replay = undefined;
         }
       }
-    } else if (params.replayFrom) {
-      // An unsupported cursor replays nothing and gets no `replay_complete`.
-      throw v2.RequestError.invalidParams(
-        `Unsupported replay cursor ${params.replayFrom.type}`,
-      );
     }
 
     session.active = true;
-    // Synchronize current state after `replay_complete`, or right away when no
-    // replay was requested. History contains messages only; historical states
-    // are not live activity.
+    // Report the current state after replay, or right away without replay.
+    // The response carries the applied options, so no config update is needed.
     await client.notify(v2.methods.client.session.update, {
       sessionId: params.sessionId,
       update: { sessionUpdate: "session_info_update" },
@@ -183,8 +194,30 @@ const v2Agent = v2
       sessionId: params.sessionId,
       update: { sessionUpdate: "state_update", ...session.state },
     });
-    return {};
+    return { configOptions: greetingOptions(session.briefGreeting) };
   })
+  .onRequest(
+    v2.methods.agent.session.setConfigOption,
+    async ({ params, client }) => {
+      const session = requireActiveV2Session(params.sessionId);
+      if (
+        params.configId !== "brief" ||
+        !v2.SetSessionConfigOptionRequest.isBoolean(params)
+      ) {
+        throw v2.RequestError.invalidParams(
+          { configId: params.configId },
+          "Expected a boolean brief option",
+        );
+      }
+      session.briefGreeting = params.value;
+      const configOptions = greetingOptions(session.briefGreeting);
+      await sendV2Update(params.sessionId, client, session, {
+        sessionUpdate: "config_option_update",
+        configOptions,
+      });
+      return { configOptions };
+    },
+  )
   .onRequest(v2.methods.agent.session.close, async ({ params }) => {
     // Closing is idempotent: closing an unknown or already closed session
     // succeeds.
@@ -327,8 +360,9 @@ function rejectUnadvertisedContent(prompt: v2.ContentBlock[]): void {
   }
 }
 
-/** `cwd` must be an absolute path in the native syntax of this machine. */
-function requireAbsoluteCwd(cwd: string): void {
+// This Agent does not advertise `session.additionalDirectories`, so it
+// ignores that field. Only `cwd` defines the workspace.
+function requireAbsoluteCwd(cwd: v2.AbsolutePath): void {
   if (!isAbsolute(cwd)) {
     throw v2.RequestError.invalidParams(
       { cwd },
@@ -423,10 +457,57 @@ async function sendV2Update(
   await client.notify(v2.methods.client.session.update, { sessionId, update });
 }
 
-function requireV2Session(sessionId: string): V2Session {
+function greetingOptions(briefGreeting: boolean): v2.SessionConfigOption[] {
+  return [
+    {
+      configId: "brief",
+      type: "boolean",
+      name: "Brief greeting",
+      currentValue: briefGreeting,
+    },
+  ];
+}
+
+/** Applies the requested greeting style to the default or saved setting. */
+function resolveBriefGreeting(
+  briefGreeting: boolean,
+  options: v2.InitialSessionConfigOption[] = [],
+): boolean {
+  const seenIds = new Set<string>();
+  for (const option of options) {
+    const { configId } = option;
+    if (seenIds.has(configId)) {
+      throw v2.RequestError.invalidParams(
+        { configId },
+        "Duplicate config option",
+      );
+    }
+    seenIds.add(configId);
+    // Ignore stale choices, such as a former select option. An unsupported
+    // value type invalidates the request even when the option is unknown.
+    if (v2.InitialSessionConfigOption.isBoolean(option)) {
+      if (configId === "brief") briefGreeting = option.value;
+    } else if (option.type !== "id") {
+      throw v2.RequestError.invalidParams(
+        { type: option.type },
+        "Unsupported config value type",
+      );
+    }
+  }
+  return briefGreeting;
+}
+
+/** Previews and resumes can read a closed session in its original workspace. */
+function requireV2Session(sessionId: string, cwd?: string): V2Session {
   const session = v2Sessions.get(sessionId);
   if (!session) {
     throw v2.RequestError.sessionNotFound(sessionId);
+  }
+  if (cwd !== undefined && session.cwd !== cwd) {
+    throw v2.RequestError.invalidParams(
+      { cwd },
+      `Session ${sessionId} belongs to ${session.cwd}`,
+    );
   }
   return session;
 }
@@ -571,7 +652,14 @@ async function runV2Turn(
     const agentMessage: v2.SessionUpdate = {
       sessionUpdate: "agent_message",
       messageId: crypto.randomUUID(),
-      content: [{ type: "text", text: "Hello from the v2 implementation." }],
+      content: [
+        {
+          type: "text",
+          text: session.briefGreeting
+            ? "Hello."
+            : "Hello from the v2 implementation.",
+        },
+      ],
     };
     session.history.push(agentMessage);
     await sendV2Update(params.sessionId, client, session, agentMessage);
