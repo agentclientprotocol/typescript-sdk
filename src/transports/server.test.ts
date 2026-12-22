@@ -1039,10 +1039,7 @@ describe("AcpServer", () => {
     }
   });
 
-  it.each([
-    ["JSON-RPC batches", [initializeRequest]],
-    ["initialize requests with a null ID", { ...initializeRequest, id: null }],
-  ])("rejects %s with -32600", async (_name, body) => {
+  it("rejects JSON-RPC batches", async () => {
     let agentsCreated = 0;
     const server = await startTestServer(() => {
       agentsCreated += 1;
@@ -1050,7 +1047,7 @@ describe("AcpServer", () => {
     });
 
     try {
-      const response = await postJson(server.url, body);
+      const response = await postJson(server.url, [initializeRequest]);
 
       expect(response.status).toBe(400);
       expect(response.headers.get("Content-Type")).toContain(
@@ -1061,7 +1058,7 @@ describe("AcpServer", () => {
         id: null,
         error: expect.objectContaining({ code: -32600 }),
       });
-      // The body was rejected before an agent was created for it.
+      // No entry was processed, so no agent was created for the initialize.
       expect(agentsCreated).toBe(0);
     } finally {
       await server.close();
@@ -1098,16 +1095,35 @@ describe("AcpServer", () => {
     }
   });
 
-  it("rejects initialize requests on existing connections", async () => {
-    const server = await startTestServer();
+  it("forwards a repeated initialize to the agent", async () => {
+    const server = await startTestServer(() =>
+      createTestAgentApp().onConnect(({ client }) =>
+        client.notify("vendor/connect-ready", {}),
+      ),
+    );
 
     try {
-      const connectionId = await initialize(server.url);
-      const response = await postJson(server.url, initializeRequest, {
+      const failed = await postJson(server.url, {
+        ...initializeRequest,
+        params: {},
+      });
+      expect(await failed.json()).toMatchObject({ error: { code: -32602 } });
+
+      const connectionId = failed.headers.get(HEADER_CONNECTION_ID) ?? "";
+      const accepted = await postJson(server.url, initializeRequest, {
         [HEADER_CONNECTION_ID]: connectionId,
       });
+      expect(accepted.status).toBe(202);
 
-      expect(response.status).toBe(400);
+      // The connect handler waited for initialize to succeed.
+      const sseResponse = await openConnectionSse(server.url, connectionId);
+      expect(await readSseMessages(sseResponse, 2)).toMatchObject([
+        {
+          id: initializeRequest.id,
+          result: { protocolVersion: PROTOCOL_VERSION },
+        },
+        { method: "vendor/connect-ready" },
+      ]);
     } finally {
       await server.close();
     }

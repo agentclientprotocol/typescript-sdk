@@ -74,83 +74,30 @@ describe("createWebSocketStream", () => {
     }
   });
 
-  it("closes pre-created WebSocket connections when the first frame is not initialize", async () => {
-    const server = await startTestServer();
-    const socket = new WebSocket(server.wsUrl);
-    const upgrade = new Promise<IncomingMessage>((resolve, reject) => {
-      socket.once("upgrade", resolve);
-      socket.once("error", reject);
-    });
-    const close = new Promise<{ code: number; reason: string }>((resolve) => {
-      socket.once("close", (code: number, reason: Buffer) => {
-        resolve({ code, reason: reason.toString("utf8") });
-      });
-    });
-
-    try {
-      const request = await upgrade;
-      const connectionId = request.headers[HEADER_CONNECTION_ID.toLowerCase()];
-      expect(connectionId).toMatch(/^[0-9a-f-]{36}$/);
-
-      socket.send(JSON.stringify(sessionNewRequest));
-
-      await expect(close).resolves.toEqual({
-        code: 1002,
-        reason: "First message must be initialize",
-      });
-
-      const response = await fetch(server.url, {
-        method: "GET",
-        headers: {
-          Accept: "text/event-stream",
-          [HEADER_CONNECTION_ID]: String(connectionId),
-        },
-      });
-
-      expect(response.status).toBe(404);
-    } finally {
-      socket.close();
-      await server.close();
-    }
-  });
-
   it("ignores binary WebSocket initialize frames", async () => {
     const server = await startTestServer();
     const socket = new WebSocket(server.wsUrl);
-    const upgrade = new Promise<IncomingMessage>((resolve, reject) => {
-      socket.once("upgrade", resolve);
-      socket.once("error", reject);
-    });
-    const close = new Promise<{ code: number; reason: string }>((resolve) => {
-      socket.once("close", (code: number, reason: Buffer) => {
-        resolve({ code, reason: reason.toString("utf8") });
+    const answer = new Promise<unknown>((resolve) => {
+      socket.once("message", (data) => {
+        resolve(JSON.parse(String(data)));
       });
     });
 
     try {
-      const request = await upgrade;
-      const connectionId = request.headers[HEADER_CONNECTION_ID.toLowerCase()];
-      expect(connectionId).toMatch(/^[0-9a-f-]{36}$/);
-
+      await new Promise((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      });
       socket.send(Buffer.from(JSON.stringify(initializeRequest)), {
         binary: true,
       });
       socket.send(JSON.stringify(sessionNewRequest));
 
-      await expect(close).resolves.toEqual({
-        code: 1002,
-        reason: "First message must be initialize",
+      // The connection is still uninitialized, so the request is rejected.
+      await expect(answer).resolves.toMatchObject({
+        id: sessionNewRequest.id,
+        error: { code: -32600 },
       });
-
-      const response = await fetch(server.url, {
-        method: "GET",
-        headers: {
-          Accept: "text/event-stream",
-          [HEADER_CONNECTION_ID]: String(connectionId),
-        },
-      });
-
-      expect(response.status).toBe(404);
     } finally {
       socket.close();
       await server.close();
