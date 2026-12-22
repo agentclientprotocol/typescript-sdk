@@ -1,7 +1,7 @@
 import { AGENT_METHODS } from "../v1/unstable/schema/index.js";
 import { AGENT_METHODS as V2_AGENT_METHODS } from "../v2/unstable/schema/index.js";
 import { isRecord, isResponseMessage } from "../core/jsonrpc.js";
-import type { AnyMessage } from "../core/jsonrpc.js";
+import type { AnyMessage, AnyRequest } from "../core/jsonrpc.js";
 
 export const HEADER_CONNECTION_ID = "Acp-Connection-Id";
 export const HEADER_SESSION_ID = "Acp-Session-Id";
@@ -65,7 +65,7 @@ export function sessionIdFromResponseResult(
   return typeof sessionId === "string" ? sessionId : undefined;
 }
 
-export function isInitializeRequest(msg: AnyMessage): boolean {
+export function isInitializeRequest(msg: AnyMessage): msg is AnyRequest {
   return (
     msg.jsonrpc === "2.0" &&
     "id" in msg &&

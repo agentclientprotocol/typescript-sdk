@@ -6,9 +6,11 @@ import {
   agent as createAgentApp,
   methods,
 } from "../v1/stable/acp.js";
+import { agent as createV2AgentApp } from "../v2/stable/acp.js";
 import { ConnectionRegistry } from "./connection.js";
 import { Connection as JsonRpcConnection } from "../core/jsonrpc.js";
 import { HEADER_CONNECTION_ID, JSON_MIME_TYPE } from "./protocol.js";
+import { agentProtocolRouter } from "../protocol-router.js";
 import { AcpServer } from "./server.js";
 import { createTestAgentApp } from "../test-support/test-agent.js";
 import { until } from "../test-support/until.js";
@@ -80,7 +82,7 @@ function createProtocolAgent(
 }
 
 describe("AcpServer prepared WebSocket upgrades", () => {
-  it("returns JSON-RPC errors for invalid frames and remains usable", async () => {
+  it("returns JSON-RPC errors for malformed frames and remains usable", async () => {
     const registry = new ConnectionRegistry();
     const agent = createProtocolAgent(1);
     const socket = new FakeServerSocket();
@@ -96,13 +98,6 @@ describe("AcpServer prepared WebSocket upgrades", () => {
       });
 
       socket.receive("42");
-      await expect(readSentMessage(socket)).resolves.toMatchObject({
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: -32600 },
-      });
-
-      socket.receive(JSON.stringify({ ...initializeRequest, id: null }));
       await expect(readSentMessage(socket)).resolves.toMatchObject({
         jsonrpc: "2.0",
         id: null,
@@ -505,7 +500,48 @@ describe("AcpServer prepared WebSocket upgrades", () => {
     }
   });
 
-  it("rejects duplicate WebSocket initialize requests after connection setup", async () => {
+  it("stays open until initialize succeeds", async () => {
+    const server = new AcpServer({
+      agent: agentProtocolRouter().withV2(
+        createV2AgentApp().onRequest(methods.agent.initialize, () => ({
+          protocolVersion: 2,
+          info: { name: "test-agent", version: "1.0.0" },
+        })),
+      ),
+    });
+    const socket = new FakeServerSocket();
+
+    try {
+      server.prepareWebSocketUpgrade().accept(socket);
+
+      // This notification is ignored, so it gets no response.
+      socket.receive(JSON.stringify({ jsonrpc: "2.0", method: "vendor/ping" }));
+
+      for (const [request, responseId] of [
+        [sessionNewRequest, sessionNewRequest.id],
+        [{ ...v2InitializeRequest, id: null }, null],
+        [{ ...v2InitializeRequest, id: 1.5 }, null],
+      ] as const) {
+        socket.receive(JSON.stringify(request));
+        await expect(readSentMessage(socket)).resolves.toMatchObject({
+          id: responseId,
+          error: { code: -32600 },
+        });
+      }
+
+      socket.receive(JSON.stringify(v2InitializeRequest));
+      await expect(readSentMessage(socket)).resolves.toMatchObject({
+        id: v2InitializeRequest.id,
+        result: { protocolVersion: 2 },
+      });
+      expect(socket.closeCount).toBe(0);
+    } finally {
+      socket.close();
+      await server.close();
+    }
+  });
+
+  it("forwards a repeated initialize to the agent", async () => {
     let initializeCalls = 0;
     const server = new AcpServer({
       createAgent: () =>
@@ -534,12 +570,11 @@ describe("AcpServer prepared WebSocket upgrades", () => {
       await expect(readSentMessage(socket)).resolves.toMatchObject({
         jsonrpc: "2.0",
         id: 99,
-        error: {
-          code: -32600,
-          message: "Initialize not allowed on existing connection",
+        result: {
+          protocolVersion: PROTOCOL_VERSION,
         },
       });
-      expect(initializeCalls).toBe(1);
+      expect(initializeCalls).toBe(2);
 
       socket.receive(JSON.stringify(sessionNewRequest));
 

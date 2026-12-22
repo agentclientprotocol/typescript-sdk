@@ -6,11 +6,7 @@ import {
   isResponseShapedMessage,
   protocolErrorResponse,
 } from "../core/jsonrpc.js";
-import {
-  isInitializeRequest,
-  messageIdKey,
-  sessionIdFromParams,
-} from "./protocol.js";
+import { messageIdKey, sessionIdFromParams } from "./protocol.js";
 import { AGENT_METHODS } from "../v1/schema/index.js";
 import { onWebSocket, webSocketMessageToString } from "./ws-utils.js";
 import {
@@ -213,17 +209,19 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
     const message = value as AnyMessage;
 
     if (!this.connection) {
-      if (isResponseShapedMessage(message)) {
+      // Notifications are ignored before initialization, and no request is
+      // waiting for a response yet.
+      if (isNotificationMessage(message) || isResponseShapedMessage(message)) {
         return;
       }
 
-      if (!isRequestMessage(message) && !isNotificationMessage(message)) {
+      if (!isRequestMessage(message)) {
         await this.waitForSocketCapacity();
         this.send(protocolErrorResponse(RequestError.invalidRequest(message)));
         return;
       }
 
-      await this.handleInitialize(message);
+      await this.forwardBeforeInitialize(message);
       return;
     }
 
@@ -233,38 +231,33 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
     }
   }
 
-  private async handleInitialize(message: AnyMessage): Promise<void> {
-    if (!isInitializeRequest(message)) {
-      console.warn("First ACP WebSocket message must be initialize");
-      await this.shutdown(1002, "First message must be initialize");
-      return;
-    }
-
-    if (!("id" in message) || message.id === null) {
-      await this.waitForSocketCapacity();
-      this.send(
-        protocolErrorResponse(
-          RequestError.invalidRequest(
-            undefined,
-            "initialize request ID must not be null",
-          ),
-        ),
-      );
-      return;
-    }
-
+  /**
+   * Forwards a request that arrives before the connection is initialized. The
+   * agent rejects every request except `initialize`. If `initialize` fails too,
+   * the connection stays uninitialized and the client can send it again.
+   */
+  private async forwardBeforeInitialize(message: AnyRequest): Promise<void> {
     const connection =
       this.preparedConnection ??
       this.options.registry.createPendingConnection(this.options.agent);
     this.preparedConnection = connection;
 
     try {
-      await writeInbound(connection, message);
-
-      const initialResponse = await connection.recvInitial(message.id);
+      // Read while writing. After rejecting a request, an agent can wait for
+      // its response to be read before it reads the next message.
+      const [initialResponse] = await Promise.all([
+        connection.recvInitial(message.id),
+        writeInbound(connection, message),
+      ]);
 
       if (this.isClosed) {
         this.options.registry.discard(connection.connectionId);
+        return;
+      }
+
+      if ("error" in initialResponse) {
+        await this.waitForSocketCapacity();
+        this.send(initialResponse);
         return;
       }
 
@@ -302,22 +295,6 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
       return {
         ok: false,
         message: "ACP WebSocket connection is not initialized",
-      };
-    }
-
-    if (isRequestMessage(message) && isInitializeRequest(message)) {
-      await this.waitForSocketCapacity();
-      this.send({
-        jsonrpc: "2.0",
-        id: message.id,
-        error: {
-          code: -32600,
-          message: "Initialize not allowed on existing connection",
-        },
-      });
-      return {
-        ok: false,
-        message: "Initialize not allowed on existing connection",
       };
     }
 
@@ -532,17 +509,6 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
     } else {
       await this.shutdown(1011, "Internal error");
     }
-  }
-
-  private async shutdownIfUninitialized(
-    code?: number,
-    reason?: string,
-  ): Promise<void> {
-    if (this.connection) {
-      return;
-    }
-
-    await this.shutdown(code, reason);
   }
 
   private async shutdown(code?: number, reason?: string): Promise<void> {

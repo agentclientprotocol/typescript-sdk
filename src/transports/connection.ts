@@ -5,7 +5,7 @@ import {
   sessionIdFromResponseResult,
 } from "./protocol.js";
 
-import type { AnyMessage, AnyResponse } from "../core/jsonrpc.js";
+import type { AnyMessage, AnyResponse, JsonRpcId } from "../core/jsonrpc.js";
 import type { Stream } from "../core/stream.js";
 
 /** Default for {@link ConnectionLimits.maxBufferedBytes}: 64 MiB. */
@@ -119,6 +119,7 @@ export interface AgentConnectOptions {
 
 export interface AgentConnectionLifecycle {
   readonly closed?: Promise<void>;
+  /** Starts the agent's connect handlers. Later calls have no effect. */
   startConnectHandlers?(): void;
 }
 
@@ -385,7 +386,7 @@ export class ConnectionState {
     this.observeAgentConnection();
   }
 
-  async recvInitial(initializeId: string | number): Promise<AnyResponse> {
+  async recvInitial(requestId: JsonRpcId): Promise<AnyResponse> {
     const reader = this.outboundRx.getReader();
     this.initialReader = reader;
 
@@ -395,7 +396,7 @@ export class ConnectionState {
       if (
         result.done ||
         !result.value ||
-        !isMatchingResponse(result.value, initializeId)
+        !isMatchingResponse(result.value, requestId)
       ) {
         if (!this.shutdownPromise) {
           await this.shutdown();
@@ -784,6 +785,13 @@ export class ConnectionState {
     }
 
     this.pushToRoute(route ?? "connection", message);
+
+    // Connect handlers wait until `initialize` succeeds. Until then the agent
+    // rejects every other request, so after a failed `initialize`, the first
+    // result belongs to a repeated one.
+    if (!("error" in message)) {
+      this.startConnectHandlers();
+    }
   }
 
   private createSessionStream(sessionId: string): OutboundMailbox<string> {
@@ -1183,9 +1191,12 @@ function createOutboundChannel(onEnd: () => void): {
   };
 }
 
+/** An agent that does not accept a request's ID answers with `id: null`. */
 function isMatchingResponse(
   msg: AnyMessage,
-  id: string | number,
+  id: JsonRpcId,
 ): msg is AnyResponse {
-  return "id" in msg && !("method" in msg) && msg.id === id;
+  return (
+    "id" in msg && !("method" in msg) && (msg.id === id || msg.id === null)
+  );
 }

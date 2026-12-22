@@ -96,6 +96,12 @@ export interface PreparedWebSocketUpgrade {
  * Route HTTP requests to {@link handleRequest}. For WebSocket upgrades, use
  * {@link prepareWebSocketUpgrade} so adapters can attach `Acp-Connection-Id` to
  * the `101 Switching Protocols` response.
+ *
+ * Over HTTP, an `initialize` request without `Acp-Connection-Id` creates a
+ * connection. The response carries the new ID in that header, even when the
+ * agent rejects the request. To send `initialize` again on the same connection,
+ * a client includes the header and receives the response on the connection's
+ * SSE stream. Over WebSocket, a client sends it again on the same socket.
  */
 export class AcpServer {
   private readonly agent: AgentConnector;
@@ -232,16 +238,12 @@ export class AcpServer {
     const message = body.value as AnyMessage;
     const connectionId = req.headers.get(HEADER_CONNECTION_ID);
 
-    if (isInitializeRequest(message)) {
-      if (!connectionId) {
-        return await this.handleInitialize(message, req.signal, options);
-      }
-
-      return textResponse("Initialize not allowed on existing connection", 400);
-    }
-
     if (!connectionId) {
-      return textResponse("Missing Acp-Connection-Id", 400);
+      // An `initialize` with a connection ID is a repeat, so it is forwarded
+      // below like any other request.
+      return isInitializeRequest(message)
+        ? await this.handleInitialize(message, req.signal, options)
+        : textResponse("Missing Acp-Connection-Id", 400);
     }
 
     const connection = this.registry.get(connectionId);
@@ -316,22 +318,10 @@ export class AcpServer {
   }
 
   private async handleInitialize(
-    message: AnyMessage,
+    message: AnyRequest,
     signal: AbortSignal,
     options: HandleRequestOptions,
   ): Promise<Response> {
-    if (!("id" in message) || message.id === null) {
-      return jsonResponse(
-        protocolErrorResponse(
-          RequestError.invalidRequest(
-            undefined,
-            "initialize request ID must not be null",
-          ),
-        ),
-        400,
-      );
-    }
-
     if (signal.aborted) {
       return textResponse("Request aborted", 499);
     }
@@ -356,7 +346,9 @@ export class AcpServer {
       }
 
       connection.startRouter();
-      connection.startConnectHandlers();
+      if (!("error" in initialResponse)) {
+        connection.startConnectHandlers();
+      }
 
       return jsonResponse(initialResponse, 200, {
         [HEADER_CONNECTION_ID]: connection.connectionId,
@@ -512,14 +504,9 @@ async function writeInbound(
 
 async function writeAndReceiveInitial(
   connection: ConnectionState,
-  message: AnyMessage,
+  message: AnyRequest,
 ): Promise<AnyResponse> {
   await writeInbound(connection, message);
-
-  if (!("id" in message) || message.id === null) {
-    throw new Error("Initialize request must include an ID");
-  }
-
   return await connection.recvInitial(message.id);
 }
 
