@@ -241,8 +241,15 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
     }
 
     if (!("id" in message) || message.id === null) {
-      console.warn("ACP WebSocket initialize request must include an ID");
-      await this.shutdown(1002, "Initialize request must include an ID");
+      await this.waitForSocketCapacity();
+      this.send(
+        protocolErrorResponse(
+          RequestError.invalidRequest(
+            undefined,
+            "initialize request ID must not be null",
+          ),
+        ),
+      );
       return;
     }
 

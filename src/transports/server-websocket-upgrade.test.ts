@@ -80,7 +80,7 @@ function createProtocolAgent(
 }
 
 describe("AcpServer prepared WebSocket upgrades", () => {
-  it("returns JSON-RPC errors for malformed frames and remains usable", async () => {
+  it("returns JSON-RPC errors for invalid frames and remains usable", async () => {
     const registry = new ConnectionRegistry();
     const agent = createProtocolAgent(1);
     const socket = new FakeServerSocket();
@@ -96,6 +96,13 @@ describe("AcpServer prepared WebSocket upgrades", () => {
       });
 
       socket.receive("42");
+      await expect(readSentMessage(socket)).resolves.toMatchObject({
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600 },
+      });
+
+      socket.receive(JSON.stringify({ ...initializeRequest, id: null }));
       await expect(readSentMessage(socket)).resolves.toMatchObject({
         jsonrpc: "2.0",
         id: null,

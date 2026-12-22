@@ -321,7 +321,15 @@ export class AcpServer {
     options: HandleRequestOptions,
   ): Promise<Response> {
     if (!("id" in message) || message.id === null) {
-      return textResponse("Initialize request must include an ID", 400);
+      return jsonResponse(
+        protocolErrorResponse(
+          RequestError.invalidRequest(
+            undefined,
+            "initialize request ID must not be null",
+          ),
+        ),
+        400,
+      );
     }
 
     if (signal.aborted) {
