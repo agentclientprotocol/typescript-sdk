@@ -227,7 +227,7 @@
       "x-docs-ignore": true
     },
     "RequestId": {
-      "description": "A JSON-RPC request ID: a string or an integer. Unlike base JSON-RPC, it MUST NOT be `null`.\n\nThe receiver MUST reply with the same value in the response. Each side chooses IDs for its own\nrequests, so the same ID can be in use in both directions. A sender MUST NOT reuse an ID while\na request with it is still awaiting a response.",
+      "description": "A string or integer that identifies a JSON-RPC request.\n\nThe receiver MUST return the same ID in its response. Each side chooses\nIDs independently, so the same ID can be in use in both directions. A\nsender MUST NOT reuse an ID while a request with that ID is awaiting a response.\n\nA sender MUST NOT use `null` as a request ID. Notifications omit `id`.\nIf a message includes both `method` and `id: null`, the receiver MUST\nrespond with `-32600` (Invalid request) and `id: null`.",
       "anyOf": [
         {
           "title": "Number",
@@ -1718,7 +1718,7 @@
       "required": ["terminalId"]
     },
     "SessionReference": {
-      "description": "A display-only reference to another session that this tool call operates on,\nsuch as a subagent it created, delegated to, or is waiting on.\n\nThe referenced session MUST already be known to the Client through ordinary\nsession setup or a `subagent_update` announcement. The reference does not\nestablish ownership, grant any Client-initiated controls, or report that the\nreferenced session received or finished any work.",
+      "description": "A display-only reference to a session the tool call operates on.\n\nFor example, a tool call that waits for several subagents can include\none reference for each child.\n\nThe Agent MUST use a session ID the Client already knows from session\nsetup or a `subagent_update` announcement, with one exception. A replayed\ntool call can keep the recorded ID of an unavailable session.\n\nA reference does not announce a session, establish ownership, or give\nthe Client control over it. It does not show whether the session received\nor finished any work.\n\nSee protocol docs: [Sessions](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#sessions)",
       "type": "object",
       "properties": {
         "sessionId": {
@@ -5220,11 +5220,11 @@
       "x-method": "session/delete"
     },
     "ForkSessionResponse": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nResponse from forking an existing session.\n\nThe new session is active once the Agent responds. The response carries none\nof the copied history. A Client that shows it calls `session/resume` with `replayFrom` for the new session.",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nResult of `session/fork`. The new session is active on this connection.\n\nThe response does not include the copied history. To replay it, the Client\ncalls `session/resume` with the new session's ID and `replayFrom` set to\n`{ \"type\": \"start\" }`.",
       "type": "object",
       "properties": {
         "sessionId": {
-          "description": "Unique identifier for the newly created forked session.",
+          "description": "The ID of the new session.",
           "allOf": [
             {
               "$ref": "#/$defs/SessionId"
@@ -5498,7 +5498,7 @@
       ]
     },
     "BackgroundWork": {
-      "description": "One piece of work running independently of the session's foreground work.\n\nItems reference entities the Client already tracks. The Agent MUST announce each item\nbefore the first snapshot that lists it, and MUST report a terminal's `exitStatus` or a\ntool call's final status before the snapshot that removes it. Each piece of work is\nlisted once: process-backed work is listed as its terminal, and the Agent MUST NOT\nalso list a tool call whose only live work is a listed terminal.\n\nSee protocol docs: [Background Work](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle#background-work)",
+      "description": "An item in the `background` list of a `state_update` snapshot.\nEach item identifies work that continues independently of foreground work.\n\nThe Agent MUST announce each item before the first snapshot that lists it.\nThe Agent MUST keep a listed terminal or tool call in each new `background`\nlist until the work ends or moves to the foreground.\n\nWhile foreground work waits for an item, the Agent leaves that item out of\n`background`. If the work continues independently after the wait, the Agent\nlists it again.\n\nWhen a listed terminal exits or a listed tool call ends, the Agent MUST\nreport the terminal's `exitStatus` or the tool call's final status before\nthe snapshot that removes the item.\n\nThe Agent lists a background process as a terminal. If that process is the\nonly remaining work for a tool call, the Agent MUST NOT also list the call.\n\nSee protocol docs: [Background Work](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle#background-work)",
       "anyOf": [
         {
           "description": "A process that keeps running after its tool call returned control to the model.\nLive until its `terminal_update` reports `exitStatus`.",
@@ -5517,7 +5517,7 @@
           ]
         },
         {
-          "description": "Work started by a tool call that continues without a process of its own, such as\na watcher, a workflow, or a scheduled wakeup. `pending` and `paused` tool calls\nstay listed.",
+          "description": "Work without a process of its own, such as a watcher, a workflow, or\na scheduled wakeup. A background tool call stays listed even when its\nstatus is `pending` or `paused`.",
           "type": "object",
           "properties": {
             "type": {
@@ -5752,7 +5752,7 @@
         },
         {
           "title": "Invalid params",
-          "description": "**Invalid params**: Invalid method parameter(s).",
+          "description": "**Invalid params**: The parameters are malformed or contain a value the receiver does not support.\n\nSee protocol docs: [Invalid parameters](https://agentclientprotocol.com/protocol/v2/draft/error#invalid-parameters)",
           "type": "integer",
           "format": "int32",
           "const": -32602
@@ -6425,7 +6425,7 @@
                 },
                 {
                   "title": "AuthStatusUpdateNotification",
-                  "description": "Notification that the Agent's authentication status changed.\n\nOnly sent by Agents that advertise the `auth.status` capability.\n\nSee protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/draft/authentication#status-updates)",
+                  "description": "Notification that the Agent's authentication status changed.\n\nAn Agent that does not advertise `auth.status` MUST NOT send `auth/status_update`.\n\nSee protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/draft/authentication#status-updates)",
                   "allOf": [
                     {
                       "$ref": "#/$defs/AuthStatusUpdateNotification"
@@ -7001,7 +7001,7 @@
           ]
         },
         {
-          "description": "The history replay requested by `session/resume` is complete for this session.\n\nEvery update for the session between the `session/resume` request and\nthis update is replayed history. Every update after it is not.",
+          "description": "Marks the end of this session's history replay.\n\nOnce the Agent receives `session/resume` with a `replayFrom` cursor,\nit MUST hold live updates for this session until it sends `replay_complete`.\n\nIf the session is already active on the connection, the Client can\nstill receive a live update while waiting for the marker. The Agent\nsent that update before it received the request.",
           "type": "object",
           "properties": {
             "sessionUpdate": {
@@ -9310,7 +9310,7 @@
       }
     },
     "AuthStatusUpdateNotification": {
-      "description": "Notification the Agent sends when its authentication status changes.\n\nCarries the same fields as the `auth/status` response. Each notification is a\ncomplete snapshot that replaces the status the Client holds. It applies to the\nwhole connection, not to one session.\n\nAgents that advertise the `auth.status` capability MAY send it at any time after\n`initialize`, and SHOULD only send it when the reported status differs from the\nlast one sent on the connection.\n\nSee protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/draft/authentication#status-updates)",
+      "description": "Notification the Agent sends when its authentication status changes.\n\nEach notification has the same fields as an `auth/status` result. It is a\ncomplete snapshot that replaces the status the Client holds for the\nwhole connection.\n\nAgents that advertise `auth.status` MAY send `auth/status_update` at any\ntime after `initialize`.\n\nAfter the first snapshot, the Agent SHOULD send an update only if the new\nsnapshot differs from the previous one. The previous snapshot is the\n`auth/status` result or `auth/status_update` notification the Agent sent\nmost recently on the same connection.\n\nSee protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/draft/authentication#status-updates)",
       "type": "object",
       "properties": {
         "state": {
@@ -9351,7 +9351,7 @@
       }
     },
     "QuotaStatusUpdateNotification": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nNotification sent by the Agent when the quota data it holds changes.\n\nCarries the same fields as the `quota/status` response. Each notification is a full\nsnapshot that replaces the one the Client holds. Agents that advertise the `quota`\ncapability MAY send it at any time after `initialize`, and SHOULD NOT send a snapshot\nthat is the same as the last one sent on the connection.",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nNotification the Agent sends when its quota data changes.\n\nEach notification has the same fields as a `quota/status` result. It is a\ncomplete snapshot that replaces the quota data the Client holds for the\nwhole connection.\n\nAgents that advertise `quota` MAY send `quota/status_update` at any time\nafter `initialize`.\n\nThe Agent SHOULD NOT send `quota/status_update` if it would repeat the\nprevious quota snapshot. The previous snapshot is the `quota/status`\nresult or `quota/status_update` notification the Agent sent most recently\non the same connection.",
       "type": "object",
       "properties": {
         "pools": {
@@ -9509,7 +9509,7 @@
                 },
                 {
                   "title": "ForkSessionRequest",
-                  "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nForks an existing session to create a new independent session.\n\nThis method is only available if the Agent advertises the `session.fork` capability.\n\nThe new session's history is the source session's history before the fork\npoint. The source session does not change.\n\nAs with `session/new`, the forked session is active once the Agent responds,\nset up with the request's `cwd`, `additionalDirectories`, and `mcpServers`.\nThe Client can prompt it without calling `session/resume` first. The response\ncarries none of the copied history. A Client that shows it calls\n`session/resume` with `replayFrom` for the new session.",
+                  "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nCreates an independent session from the history before the\n[fork point](https://agentclientprotocol.com/protocol/v2/draft/session-fork#the-fork-point).\n\nClients can call `session/fork` only if the Agent advertises\n`session.fork`.\n\nThe new session uses the request's `cwd`, `additionalDirectories`, and\n`mcpServers`. Once the Agent responds, the Client can send `session/prompt`\nwithout calling `session/resume` first.",
                   "allOf": [
                     {
                       "$ref": "#/$defs/ForkSessionRequest"
@@ -9563,7 +9563,7 @@
                 },
                 {
                   "title": "SetSessionTitleRequest",
-                  "description": "Sets the title of a session.\n\nThis method is only available if the Agent advertises the `session.title` capability.\n\nThe session does not need to be active on the connection. The Agent stores the title\nand returns the title it stored, which can differ from the requested one.",
+                  "description": "Sets the title of a session.\n\nThis method is only available if the Agent advertises the `session.title` capability.\n\nThe Client can use an ID from `session/list` without resuming the\nsession first. The Agent returns the title it stored, which can differ\nfrom the requested title.",
                   "allOf": [
                     {
                       "$ref": "#/$defs/SetSessionTitleRequest"
@@ -10159,7 +10159,7 @@
       "type": "object",
       "properties": {
         "cwd": {
-          "description": "The working directory for this session. Must be an absolute path.",
+          "description": "The working directory for this session. The Client MUST send an absolute path.\nIf `cwd` is relative, the Agent MUST reject the request with `-32602` (Invalid params).",
           "allOf": [
             {
               "$ref": "#/$defs/AbsolutePath"
@@ -10194,7 +10194,7 @@
           ]
         },
         "configOptions": {
-          "description": "Initial values for the new session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe Agent's defaults for the new session.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) if an entry does not\nmatch the schema or two entries have the same `configId`. It MUST ignore an entry if\nthe `configId` is unknown, the `type` does not match the option, or the option does\nnot accept the value at that point.\n\nThe Agent MUST return the values the session actually has in `configOptions` in the\nresponse. It SHOULD NOT send `config_option_update` notifications for these entries.\nIt SHOULD NOT send other `session/update` notifications caused by these entries\nbefore it responds.",
+          "description": "Initial values for the new session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nIf a Client includes this field, it MUST send an array. Omit the field or\nsend `[]` to use the Agent's defaults.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) for a\nmalformed entry, a duplicate `configId`, or a value `type` it does not support.\nThese checks apply even when the `configId` is unknown.\n\nIf the request passes these checks, the Agent applies the entries in order.\nIt MUST ignore an entry if the `configId` is unknown, the option expects a\ndifferent value type, or the option does not accept the value at that point.\n\nThe Agent MUST return the session's current option values in `configOptions`.\nIt SHOULD NOT send `config_option_update` notifications for these entries.\nIt SHOULD NOT send other `session/update` notifications caused by these\nentries before it responds.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"
@@ -10338,7 +10338,7 @@
       "type": "object",
       "properties": {
         "name": {
-          "description": "Human-readable name identifying this MCP server. MUST be unique within `mcpServers`.\n\nAgents reject a request with a duplicate `name` with `-32602`.",
+          "description": "A human-readable name for this MCP server.\n\nThe Client MUST give each server in `mcpServers` a unique `name`.\nThe Agent MUST reject duplicate names with `-32602` (Invalid params).",
           "type": "string"
         },
         "url": {
@@ -10368,7 +10368,7 @@
       "type": "object",
       "properties": {
         "name": {
-          "description": "Human-readable name identifying this MCP server. MUST be unique within `mcpServers`.\n\nAgents reject a request with a duplicate `name` with `-32602`.",
+          "description": "A human-readable name for this MCP server.\n\nThe Client MUST give each server in `mcpServers` a unique `name`.\nThe Agent MUST reject duplicate names with `-32602` (Invalid params).",
           "type": "string"
         },
         "serverId": {
@@ -10393,11 +10393,11 @@
       "type": "object",
       "properties": {
         "name": {
-          "description": "Human-readable name identifying this MCP server. MUST be unique within `mcpServers`.\n\nAgents reject a request with a duplicate `name` with `-32602`.",
+          "description": "A human-readable name for this MCP server.\n\nThe Client MUST give each server in `mcpServers` a unique `name`.\nThe Agent MUST reject duplicate names with `-32602` (Invalid params).",
           "type": "string"
         },
         "command": {
-          "description": "Path to the MCP server executable. Must be an absolute path.\n\nAgents reject a request with a relative `command` with `-32602`.",
+          "description": "The Client MUST supply an absolute path to the MCP server executable.\nIf `command` is relative, the Agent MUST reject the request with\n`-32602` (Invalid params).",
           "allOf": [
             {
               "$ref": "#/$defs/AbsolutePath"
@@ -10479,7 +10479,7 @@
       ]
     },
     "InitialSessionConfigOption": {
-      "description": "An initial value for a config option, sent in `configOptions` on a session setup request.\n\nAn entry has the parameters of `session/set_config_option` without `sessionId`. The Agent\nMUST ignore an entry with an unknown `configId`, a `type` that does not match the option,\nor a value that is not allowed. Unlike `session/set_config_option`, it does not reject the\nrequest.\n\nSee protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#initial-values)",
+      "description": "One entry in the `configOptions` array of a session setup request.\n\nThe entry uses the same fields as `session/set_config_option` except `sessionId`.\nThe Agent MUST reject the request with `-32602` (Invalid params) if it does\nnot support the value `type`, even when the `configId` is unknown.\n\nFor a valid request, the Agent MUST ignore an entry if the `configId` is unknown,\nthe option expects a different value type, or the option does not accept the\nvalue when the Agent processes the entry. For example, a `select` option expects\nan ID. An Agent that supports `boolean` values ignores a boolean for that option.\n\nSee protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#initial-values)",
       "type": "object",
       "properties": {
         "configId": {
@@ -10535,15 +10535,15 @@
         },
         {
           "title": "other",
-          "description": "Custom or future session configuration option value payload.\n\nValues beginning with `_` are reserved for implementation-specific\nextensions. Unknown values that do not begin with `_` are reserved for\nfuture ACP variants.\n\nAgents MUST reject a `session/set_config_option` request with a value type\nthey do not support with `-32602`.",
+          "description": "A value with a custom or future `type`.\n\nIf the Agent does not support this `type`, it MUST reject the request with\n`-32602` (Invalid params). This applies to both session setup and\n`session/set_config_option`.",
           "type": "object",
           "properties": {
             "type": {
-              "description": "Custom or future session configuration option value type.\n\nValues beginning with `_` are reserved for implementation-specific\nextensions. Unknown values that do not begin with `_` are reserved for\nfuture ACP variants.",
+              "description": "The name of the value type. Names that start with `_` are reserved for\nextensions. ACP reserves all other unknown names for future value types.",
               "type": "string"
             },
             "value": {
-              "description": "Raw value payload for the custom or future value type."
+              "description": "The JSON value for this type."
             }
           },
           "required": ["type", "value"],
@@ -10576,11 +10576,11 @@
       ]
     },
     "ListSessionsRequest": {
-      "description": "Request parameters for listing existing sessions.",
+      "description": "Request parameters for listing existing sessions.\n\n`session/list` is read-only. It does not resume or modify any session.",
       "type": "object",
       "properties": {
         "cwd": {
-          "description": "Filter sessions by working directory. Must be an absolute path.\n\nOnly sessions whose `cwd` is this same directory match. Subdirectories and\n`additionalDirectories` don't. Agents MAY normalize paths when comparing.\n\nOmitted and `null` are equivalent and mean sessions are not filtered by working directory.\nClients keep the same value when following `nextCursor`.",
+          "description": "The absolute path of the working directory to match. The Agent MUST\nreject a relative path with `-32602` (Invalid params).\n\nOnly sessions with the same `cwd` match. The filter excludes subdirectories\nand paths listed only in `additionalDirectories`. The Agent MAY normalize\npaths before comparing them.\n\nOptional. Omitted and `null` both disable this filter. Clients keep the\nsame value when following `nextCursor`.",
           "anyOf": [
             {
               "$ref": "#/$defs/AbsolutePath"
@@ -10671,11 +10671,11 @@
       "x-method": "session/delete"
     },
     "ForkSessionRequest": {
-      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nRequest parameters for forking an existing session.\n\nCreates a new session from the history of an existing one. The source session\ndoes not change.\n\nOnly available if the Agent supports the `session.fork` capability.",
+      "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nParameters for [forking a session](https://agentclientprotocol.com/protocol/v2/draft/session-fork)\nwith an Agent that advertises `session.fork`.\n\nThe Agent MUST copy all of the source session's history before the fork\npoint and nothing after it. The Agent MUST NOT change the source session\nor invalidate its cursors as part of the fork.\n\nFor requests on the new session, the Agent MUST NOT accept a `cursorId`\nit issued only for the source session. If the same `cursorId` appears\nin both sessions, it identifies a separate cursor in each.",
       "type": "object",
       "properties": {
         "sessionId": {
-          "description": "The ID of the session to fork.",
+          "description": "The ID of the source session.\n\nThe Agent MUST NOT reject the request solely because the source session\nisn't active on this connection. If the source session does not exist,\nthe Agent returns `-32002` (Resource not found).",
           "allOf": [
             {
               "$ref": "#/$defs/SessionId"
@@ -10683,7 +10683,7 @@
           ]
         },
         "cursorId": {
-          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nThe session cursor to fork at. The new session's history is the source\nsession's history before the cursor.\n\nOptional. Omitted and `null` are equivalent. Without it, the Agent chooses\nthe position to fork at. The Agent MUST NOT reject the request only\nbecause it has no `cursorId`, and SHOULD fork at the latest position it\ncan. Clients SHOULD send it when they hold a cursor that advertises\n`capabilities.fork` for the position they want.\n\nClients MUST only send the ID of a cursor that the Agent announced on the\nsource session and that currently advertises `capabilities.fork`. The Agent\nrejects any other ID with `-32602`.",
+          "description": "**UNSTABLE**\n\nThis capability is not part of the spec yet, and may be removed or changed at any point.\n\nThe ID of the cursor that marks the fork point. If the Agent accepts\na `cursorId`, it MUST fork at the cursor's original position, even if\nthe source session now contains later messages.\n\nOptional. Omitted and `null` are equivalent. The Agent MUST NOT reject\na request solely because it has no `cursorId`.\n\nWithout a `cursorId`, the Agent chooses the fork point and SHOULD use\nthe latest available position. When no work is running, this is the\nend of the history the Agent holds for the source session.\n\nClients SHOULD send a `cursorId` when they have a cursor that advertises\n`capabilities.fork` for the position they want.\nClients MUST only send the ID of a cursor that the Agent announced on the\nsource session and that currently advertises `capabilities.fork`. The Agent\nrejects any other ID with `-32602` (Invalid params).",
           "anyOf": [
             {
               "$ref": "#/$defs/CursorId"
@@ -10694,7 +10694,7 @@
           ]
         },
         "cwd": {
-          "description": "The working directory for this session. Must be an absolute path.",
+          "description": "The working directory for this session. The Client MUST send an absolute path.\nIf `cwd` is relative, the Agent MUST reject the request with `-32602` (Invalid params).",
           "allOf": [
             {
               "$ref": "#/$defs/AbsolutePath"
@@ -10729,7 +10729,7 @@
           ]
         },
         "configOptions": {
-          "description": "Initial values for the forked session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe configuration the fork would otherwise start with.\n\nThe Agent applies the entries in order to the fork's starting configuration, as if\nthe Client had called `session/set_config_option` once per entry after setup.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) if an entry does not\nmatch the schema or two entries have the same `configId`. It MUST ignore an entry if\nthe `configId` is unknown, the `type` does not match the option, or the option does\nnot accept the value at that point.\n\nThe Agent MUST return the values the session actually has in `configOptions` in the\nresponse. It SHOULD NOT send `config_option_update` notifications for these entries.\nIt SHOULD NOT send other `session/update` notifications caused by these entries\nbefore it responds.",
+          "description": "Initial values for the forked session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nIf a Client includes this field, it MUST send an array. Omit the field or\nsend `[]` to keep the fork's starting configuration.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) for a\nmalformed entry, a duplicate `configId`, or a value `type` it does not support.\nThese checks apply even when the `configId` is unknown.\n\nIf the request passes these checks, the Agent applies the entries in order\nto the fork's starting configuration.\nIt MUST ignore an entry if the `configId` is unknown, the option expects a\ndifferent value type, or the option does not accept the value at that point.\n\nThe Agent MUST return the session's current option values in `configOptions`.\nIt SHOULD NOT send `config_option_update` notifications for these entries.\nIt SHOULD NOT send other `session/update` notifications caused by these\nentries before it responds.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"
@@ -10868,7 +10868,7 @@
           "x-deserialize-default-on-null": true
         },
         "sessionId": {
-          "description": "An existing session to get options for.\n\nOptional. Omitted and `null` are equivalent and mean a new session. When present,\nthe Agent returns what `session/resume` with the same `cwd` and\n`additionalDirectories` would return, with the same `cwd` rules. If the session\ndoes not exist, the Agent MUST respond with `-32002`.",
+          "description": "The ID of an existing session.\n\nOptional. Omitted and `null` are equivalent and mean a new session.\nFor an existing session, the Agent returns the options that `session/resume`\nwould return for the same `cwd` and `additionalDirectories`. The same `cwd`\nrules apply.\n\nThe Agent MUST NOT reject the request solely because the session isn't\nactive on this connection. If the session does not exist, the Agent MUST\nrespond with `-32002` (Resource not found).",
           "anyOf": [
             {
               "$ref": "#/$defs/SessionId"
@@ -10890,7 +10890,7 @@
       "x-method": "session/options"
     },
     "SetSessionTitleRequest": {
-      "description": "Request parameters for setting the title of a session.\n\nOnly available if the Agent supports the `session.title` capability.\n\nThe session does not need to be active on the connection, so Clients can rename sessions\nthey found through `session/list`. A session that does not exist gets `-32002`.\n\nThe Agent responds once it has stored the title. After that, the Agent SHOULD NOT\nreplace the title with one it generates.\n\nSee protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v2/draft/session-titles#setting-a-title)",
+      "description": "Request parameters for setting the title of a session.\n\nOnly available if the Agent supports the `session.title` capability.\n\nThe Agent MUST NOT reject the request solely because the session isn't\nactive on this connection. If the session does not exist, the Agent MUST\nrespond with `-32002` (Resource not found) and copy `params.sessionId` to\n`data.sessionId`.\n\nThe Agent MUST store the title before returning success. If it cannot store\nthe title, it returns an error. The Agent SHOULD NOT replace the stored\ntitle with one it generates.\n\nSee protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v2/draft/session-titles#setting-a-title)",
       "type": "object",
       "properties": {
         "sessionId": {
@@ -10902,7 +10902,7 @@
           ]
         },
         "title": {
-          "description": "The new title for the session, in plain text.\n\nRequired and non-null. The Agent MAY normalize the title before storing it, for\nexample by trimming whitespace or truncating it. A title the Agent doesn't accept,\nincluding one that is empty after normalization, gets `-32602`.",
+          "description": "The new title for the session, in plain text.\n\nRequired and non-null. The Agent MAY normalize the title before storing it,\nfor example by trimming whitespace or truncating it.\n\nIf the title is empty after normalization or fails the Agent's other\nvalidation rules, the Agent MUST respond with `-32602` (Invalid params).\nThe error message explains why the title is invalid.",
           "type": "string"
         },
         "_meta": {
@@ -10929,7 +10929,7 @@
           ]
         },
         "cwd": {
-          "description": "The working directory for this session. Must be an absolute path.\n\nClients MUST send the session's working directory. Agents MAY reject a different directory\nwith `-32602`, and MAY normalize paths when comparing.",
+          "description": "The Client MUST send the absolute path to the session's working directory.\nThe Agent MUST reject a relative path with `-32602` (Invalid params).\n\nThe Agent MAY normalize paths before comparing them. If the absolute path\nrefers to a different directory, the Agent MAY reject the request with `-32602`.",
           "allOf": [
             {
               "$ref": "#/$defs/AbsolutePath"
@@ -10975,7 +10975,7 @@
           ]
         },
         "configOptions": {
-          "description": "Initial values for the resumed session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nWhen they include the field, they MUST send an array. Omit it or send `[]` to use\nthe session's restored values.\n\nThe Agent applies the entries in order, as if the Client had called\n`session/set_config_option` once per entry after setup. It applies the entries\nbefore it replays history for `replayFrom` and before it responds.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) if an entry does not\nmatch the schema or two entries have the same `configId`. It MUST ignore an entry if\nthe `configId` is unknown, the `type` does not match the option, or the option does\nnot accept the value at that point.\n\nThe Agent MUST return the values the session actually has in `configOptions` in the\nresponse. It SHOULD NOT send `config_option_update` notifications for these entries on\nthe requesting connection. If the session is active on other connections, the Agent\nSHOULD send `config_option_update` on those connections.",
+          "description": "Initial values for the resumed session's configuration options.\n\nClients MUST NOT send `configOptions` unless the Agent advertises `session.options`.\nIf a Client includes this field, it MUST send an array. Omit the field or\nsend `[]` to keep the session's restored values.\n\nThe Agent MUST reject the request with `-32602` (Invalid params) for a\nmalformed entry, a duplicate `configId`, or a value `type` it does not support.\nThese checks apply even when the `configId` is unknown.\n\nIf the request passes these checks, the Agent applies the entries in order.\nIt MUST ignore an entry if the `configId` is unknown, the option expects a\ndifferent value type, or the option does not accept the value at that point.\n\nThe Agent applies the entries to the restored configuration before it replays\nhistory for `replayFrom` and before it responds.\n\nThe Agent MUST return the session's current option values in `configOptions`.\nIt SHOULD NOT send `config_option_update` notifications for these entries on\nthe requesting connection. If the session is active on other connections,\nthe Agent SHOULD send `config_option_update` on those connections.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/InitialSessionConfigOption"
@@ -11077,7 +11077,7 @@
       "x-method": "session/close"
     },
     "CancelToolCallRequest": {
-      "description": "Request parameters for cancelling one tool call.\n\nClients MUST NOT send it unless the tool call currently advertises `capabilities.cancel`.\n\nThe Agent responds once it has accepted the cancellation. The response does not mean\nthe work has stopped. The Agent confirms it with a `tool_call_update` to a final\nstatus: normally `cancelled`, or `completed` or `failed` if the work finished first.\n\nThe Agent responds with `-32602` if the tool call is unknown, already final, or not\ncancellable. Cancelling a tool call does not change the foreground state by itself.\n\nSee protocol docs: [Cancelling Tool Calls](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#cancelling-tool-calls)",
+      "description": "Request parameters for cancelling one tool call.\n\nThe Client MUST NOT send `tool_call/cancel` unless the tool call currently\nadvertises `capabilities.cancel`.\n\nAn empty result means the Agent accepted the request. The tool call can\nstill be running. A `tool_call_update` reports the final status, usually\n`cancelled`. If the work finished first, the Agent MAY report `completed`\nor `failed`.\n\nAn Agent that implements `tool_call/cancel` MUST respond with `-32602` (Invalid params)\nif the tool call is unknown, has a final status, or cannot be cancelled.\nThis includes a tool call that does not advertise `capabilities.cancel`.\n\nCancelling a tool call does not change the foreground state by itself.\n\nSee protocol docs: [Cancelling tool calls](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#cancelling-tool-calls)",
       "type": "object",
       "properties": {
         "sessionId": {
@@ -11108,7 +11108,7 @@
       "x-method": "tool_call/cancel"
     },
     "CancelTerminalRequest": {
-      "description": "Request parameters for cancelling one terminal.\n\nClients MUST NOT send it unless the terminal currently advertises `capabilities.cancel`.\n\nThe Agent responds once it has accepted the cancellation. The response does not mean\nthe work has stopped. The Agent confirms it with a `terminal_update` that sets\n`exitStatus`. Cancelling stops the process but does not release the terminal, and does\nnot change the status of a tool call that references it.\n\nThe Agent responds with `-32602` if the terminal is unknown, has already exited, or is not\ncancellable. Cancelling a terminal does not change the foreground state by itself.\n\nSee protocol docs: [Cancelling Terminals](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#cancelling-terminals)",
+      "description": "Request parameters for cancelling one terminal.\n\nThe Client MUST NOT send `terminal/cancel` unless the terminal currently\nadvertises `capabilities.cancel`.\n\nAn empty result means the Agent accepted the request. The process can\nstill be running. The Agent confirms that it has stopped by setting\n`exitStatus` in a `terminal_update`.\n\nAn Agent that implements `terminal/cancel` MUST respond with `-32602` (Invalid params)\nif the terminal is unknown, has exited, or cannot be cancelled.\nThis includes a terminal that does not advertise `capabilities.cancel`.\n\nCancelling a terminal does not release it, change the status of a tool\ncall that references it, or change the foreground state by itself.\n\nSee protocol docs: [Cancelling terminals](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#cancelling-terminals)",
       "type": "object",
       "properties": {
         "sessionId": {
@@ -11139,7 +11139,7 @@
       "x-method": "terminal/cancel"
     },
     "SetSessionConfigOptionRequest": {
-      "description": "Request parameters for setting a session configuration option.\n\nAgents MUST support this method for any session the Client created or resumed\nwhere they advertise config options. For a child session, the child's\ncapabilities decide whether the Client can send it, and none defined today\npermits it.\nAgents MUST reject an unknown `configId` or invalid value with `-32602` and leave the\nconfiguration unchanged.\n\nSee protocol docs: [Session Config Options](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#setting-a-config-option)",
+      "description": "Parameters for `session/set_config_option`.\n\nThe Agent MUST support this method when it advertises config options for a\nsession the Client created or resumed. Config options for child sessions are\nread-only. No child session capability currently permits this method.\n\nThe Agent MUST NOT reject the request solely because foreground work is active.\nThe Agent decides whether the change applies to work in progress or only to\nfuture work.\n\nIf the `configId` is unknown or the value is invalid, the Agent MUST return\n`-32602` (Invalid params) and leave the configuration unchanged.\n\nSee protocol docs: [Session Config Options](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#setting-a-config-option)",
       "type": "object",
       "properties": {
         "sessionId": {
@@ -11203,15 +11203,15 @@
         },
         {
           "title": "other",
-          "description": "Custom or future session configuration option value payload.\n\nValues beginning with `_` are reserved for implementation-specific\nextensions. Unknown values that do not begin with `_` are reserved for\nfuture ACP variants.\n\nAgents MUST reject a `session/set_config_option` request with a value type\nthey do not support with `-32602`.",
+          "description": "A value with a custom or future `type`.\n\nIf the Agent does not support this `type`, it MUST reject the request with\n`-32602` (Invalid params). This applies to both session setup and\n`session/set_config_option`.",
           "type": "object",
           "properties": {
             "type": {
-              "description": "Custom or future session configuration option value type.\n\nValues beginning with `_` are reserved for implementation-specific\nextensions. Unknown values that do not begin with `_` are reserved for\nfuture ACP variants.",
+              "description": "The name of the value type. Names that start with `_` are reserved for\nextensions. ACP reserves all other unknown names for future value types.",
               "type": "string"
             },
             "value": {
-              "description": "Raw value payload for the custom or future value type."
+              "description": "The JSON value for this type."
             }
           },
           "required": ["type", "value"],

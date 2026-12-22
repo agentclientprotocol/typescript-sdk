@@ -127,6 +127,14 @@ const v2Agent = v2
     return { sessionId, configOptions: greetingOptions(briefGreeting) };
   })
   .onRequest(v2.methods.agent.session.list, ({ params }) => {
+    // This Agent lists every session on one page and issues no cursors, so any
+    // cursor is invalid.
+    if (params.cursor != null) {
+      throw v2.RequestError.invalidParams(
+        { cursor: params.cursor },
+        "Invalid session/list cursor",
+      );
+    }
     if (params.cwd != null) {
       requireAbsoluteCwd(params.cwd);
     }
@@ -210,12 +218,13 @@ const v2Agent = v2
         );
       }
       session.briefGreeting = params.value;
-      const configOptions = greetingOptions(session.briefGreeting);
       await sendV2Update(params.sessionId, client, session, {
         sessionUpdate: "config_option_update",
-        configOptions,
+        configOptions: greetingOptions(session.briefGreeting),
       });
-      return { configOptions };
+      // Another change can apply while the update waits for a replay, so read
+      // the current value again.
+      return { configOptions: greetingOptions(session.briefGreeting) };
     },
   )
   .onRequest(v2.methods.agent.session.close, async ({ params }) => {
