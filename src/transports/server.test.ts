@@ -1039,7 +1039,10 @@ describe("AcpServer", () => {
     }
   });
 
-  it("rejects JSON-RPC batches", async () => {
+  it.each([
+    ["JSON-RPC batches", [initializeRequest]],
+    ["initialize requests with a null ID", { ...initializeRequest, id: null }],
+  ])("rejects %s with -32600", async (_name, body) => {
     let agentsCreated = 0;
     const server = await startTestServer(() => {
       agentsCreated += 1;
@@ -1047,7 +1050,7 @@ describe("AcpServer", () => {
     });
 
     try {
-      const response = await postJson(server.url, [initializeRequest]);
+      const response = await postJson(server.url, body);
 
       expect(response.status).toBe(400);
       expect(response.headers.get("Content-Type")).toContain(
@@ -1058,7 +1061,7 @@ describe("AcpServer", () => {
         id: null,
         error: expect.objectContaining({ code: -32600 }),
       });
-      // No entry was processed, so no agent was created for the initialize.
+      // The body was rejected before an agent was created for it.
       expect(agentsCreated).toBe(0);
     } finally {
       await server.close();
