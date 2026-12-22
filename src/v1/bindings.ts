@@ -1381,11 +1381,12 @@ export type AgentRequestHandlersByMethod = {
   /**
    * Handles `session/fork`.
    *
-   * With a `cursorId`, the new session's history is the source session's
-   * history before that session cursor. Throw `-32602` for a `cursorId` the
-   * Agent did not announce on the source session, no longer accepts, or
-   * whose `capabilities` do not include `fork`. Do not fork at another
-   * position in that case.
+   * With a `cursorId`, copy all of the source session's history before the
+   * cursor and nothing after it. Use the position the cursor had when you
+   * announced it, even if the source session has newer messages. Throw
+   * `-32602` for a `cursorId` the Agent did not announce on the source
+   * session, no longer accepts, or whose `capabilities` do not include `fork`.
+   * Do not fork at another position in that case.
    *
    * Without a `cursorId`, you choose the position. Fork at the latest
    * position you can, and do not reject the request only because it has no
@@ -1530,6 +1531,8 @@ export type AgentRequestHandlersByMethod = {
    * `initialize`. Handling it must not change any agent state, and it must not
    * fail with `-32000` (Authentication required). If a check would take long,
    * answer `state: "unknown"` and send `auth/status_update` when it completes.
+   * Skip the notification if your last `auth/status` response or
+   * `auth/status_update` on the connection already reported the same status.
    */
   [schema.AGENT_METHODS.auth_status]: AgentRequestHandler<
     schema.AuthStatusRequest,
@@ -1539,6 +1542,8 @@ export type AgentRequestHandlersByMethod = {
    * Handles `quota/status`. Answer with every pool the agent knows about, or
    * an empty `pools` list when it has no quota data. The snapshot must be at
    * least as recent as the last `quota/status_update` sent on the connection.
+   * Skip that notification if your last `quota/status` response or
+   * `quota/status_update` on the connection already reported the same snapshot.
    */
   [schema.AGENT_METHODS.quota_status]: AgentRequestHandler<
     schema.QuotaStatusRequest,

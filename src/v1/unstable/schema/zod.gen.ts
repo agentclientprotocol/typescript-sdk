@@ -330,13 +330,20 @@ export const zTerminal = z.object({
 });
 
 /**
- * A display-only reference to another session that this tool call operates on,
- * such as a subagent it created, delegated to, or is waiting on.
+ * A display-only reference to a session the tool call operates on.
  *
- * The referenced session must already be known to the Client through ordinary
- * session setup or a `subagent_update` announcement. The reference does not
- * establish ownership, grant any Client-initiated controls, or report that the
- * referenced session received or finished any work.
+ * For example, a tool call that waits for several subagents can include
+ * one reference for each child.
+ *
+ * The Client already knows the session ID from session setup or a
+ * `subagent_update` announcement, with one exception. A replayed tool call
+ * can keep the recorded ID of an unavailable session.
+ *
+ * A reference does not announce a session, establish ownership, or give
+ * the Client control over it. It does not show whether the session received
+ * or finished any work.
+ *
+ * See protocol docs: [Sessions](https://agentclientprotocol.com/protocol/v1/draft/tool-calls#sessions)
  */
 export const zSessionReference = z.object({
   sessionId: zSessionId,
@@ -2089,10 +2096,11 @@ export const zDeleteSessionResponse = z.object({
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Response from forking an existing session.
+ * Result of `session/fork`. The new session is active on this connection.
  *
- * The new session is active once the Agent responds. The response carries none
- * of the copied history. A Client that shows it calls `session/load` for the new session.
+ * The response does not include the copied history. If the Agent supports
+ * `loadSession`, the Client can call `session/load` with the new session's ID
+ * to replay that history.
  *
  * @experimental
  */
@@ -3557,13 +3565,17 @@ export const zCompleteElicitationNotification = z.object({
 /**
  * Notification the Agent sends when its authentication status changes.
  *
- * Carries the same fields as the `auth/status` response. Each notification is a
- * complete snapshot that replaces the status the Client holds. It applies to the
- * whole connection, not to one session.
+ * Each notification has the same fields as an `auth/status` result. It is a
+ * complete snapshot that replaces the status the Client holds for the
+ * whole connection.
  *
- * Agents that advertise the `auth.status` capability MAY send it at any time after
- * `initialize`, and SHOULD only send it when the reported status differs from the
- * last one sent on the connection.
+ * Agents that advertise `auth.status` MAY send `auth/status_update` at any
+ * time after `initialize`.
+ *
+ * After the first snapshot, the Agent SHOULD send an update only if the new
+ * snapshot differs from the previous one. The previous snapshot is the
+ * `auth/status` result or `auth/status_update` notification the Agent sent
+ * most recently on the same connection.
  *
  * See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/draft/authentication#status-updates)
  */
@@ -3581,12 +3593,19 @@ export const zAuthStatusUpdateNotification = z.object({
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Notification sent by the Agent when the quota data it holds changes.
+ * Notification the Agent sends when its quota data changes.
  *
- * Carries the same fields as the `quota/status` response. Each notification is a full
- * snapshot that replaces the one the Client holds. Agents that advertise the `quota`
- * capability MAY send it at any time after `initialize`, and SHOULD NOT send a snapshot
- * that is the same as the last one sent on the connection.
+ * Each notification has the same fields as a `quota/status` result. It is a
+ * complete snapshot that replaces the quota data the Client holds for the
+ * whole connection.
+ *
+ * Agents that advertise `quota` MAY send `quota/status_update` at any time
+ * after `initialize`.
+ *
+ * The Agent SHOULD NOT send `quota/status_update` if it would repeat the
+ * previous quota snapshot. The previous snapshot is the `quota/status`
+ * result or `quota/status_update` notification the Agent sent most recently
+ * on the same connection.
  *
  * @experimental
  */
@@ -4359,12 +4378,15 @@ export const zDeleteSessionRequest = z.object({
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Request parameters for forking an existing session.
+ * Parameters for [forking a session](https://agentclientprotocol.com/protocol/v1/draft/session-fork)
+ * with an Agent that advertises `sessionCapabilities.fork`.
  *
- * Creates a new session from the history of an existing one. The source session
- * does not change.
+ * The new session starts with all of the source session's history before the
+ * fork point and nothing after it.
  *
- * Only available if the Agent supports the `sessionCapabilities.fork` capability.
+ * Forking leaves the source session and its cursors unchanged. The new
+ * session does not inherit those cursors. If the same `cursorId` appears
+ * in both sessions, it identifies a separate cursor in each.
  *
  * @experimental
  */
@@ -4491,11 +4513,13 @@ export const zSessionOptionsRequest = z.object({
  *
  * Only available if the Agent supports the `sessionCapabilities.title` capability.
  *
- * The session does not need to be active on the connection, so Clients can rename sessions
- * they found through `session/list`. A session that does not exist gets `-32002`.
+ * The Agent doesn't require the session to be active on this connection.
+ * If the session does not exist, the
+ * [recommended response](https://agentclientprotocol.com/protocol/v1/draft/error#unknown-sessions)
+ * is `-32002` (Resource not found) with `data.sessionId` set to `params.sessionId`.
  *
- * The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
- * replace the title with one it generates.
+ * The Agent returns success only after storing the title. It SHOULD NOT
+ * replace the stored title with one it generates.
  *
  * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/draft/session-titles#setting-a-title)
  */

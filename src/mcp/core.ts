@@ -344,6 +344,9 @@ export type McpServerOptions = {
   /**
    * Opaque server ID. Defaults to a fresh random ID. An ID can be registered
    * at most once per ACP connection, even after it is disposed.
+   *
+   * If the server's tools depend on the session, register it separately for
+   * each session. {@link McpOverAcpProvider} explains why.
    */
   serverId?: string;
   /**
@@ -631,6 +634,24 @@ type ProviderConnection = {
  * Several servers can be registered on the same connection; requests are
  * dispatched by `serverId`. A server's {@link McpServerOptions.admit} check
  * decides, before its handler runs, which requests it serves.
+ *
+ * Share one registration between sessions only if the server works the same
+ * way in every session. If its tools depend on the session, register it
+ * separately for each session, for two reasons:
+ *
+ * - Agents often send `server/discover` and `tools/list` during session setup,
+ *   without a `sessionId`. The `serverId` then tells the handler which session
+ *   these requests are for.
+ * - Agents can cache the tool list for each `serverId`. Sessions that share a
+ *   registration can then get the same list.
+ *
+ * You can pass the same handler to each registration.
+ *
+ * A child session can inherit its parent's servers, and its requests then
+ * carry the same `serverId`. To limit what a child can do, check the
+ * `sessionId` of each `tools/call` request. Do not rely on the tool list for
+ * this, because the child might never request its own. See
+ * [Choosing a server ID](https://agentclientprotocol.com/rfds/mcp-over-acp#choosing-a-server-id).
  */
 export class McpOverAcpProvider {
   private readonly connections = new ConnectionState<ProviderConnection>(

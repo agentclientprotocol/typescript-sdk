@@ -1300,13 +1300,23 @@ export const StateUpdate = {
 } as const;
 
 /**
- * One piece of work running independently of the session's foreground work.
+ * An item in the `background` list of a `state_update` snapshot.
+ * Each item identifies work that continues independently of foreground work.
  *
- * Items reference entities the Client already tracks. The Agent MUST announce each item
- * before the first snapshot that lists it, and MUST report a terminal's `exitStatus` or a
- * tool call's final status before the snapshot that removes it. Each piece of work is
- * listed once: process-backed work is listed as its terminal, and the Agent MUST NOT
- * also list a tool call whose only live work is a listed terminal.
+ * The Agent MUST announce each item before the first snapshot that lists it.
+ * The Agent MUST keep a listed terminal or tool call in each new `background`
+ * list until the work ends or moves to the foreground.
+ *
+ * While foreground work waits for an item, the Agent leaves that item out of
+ * `background`. If the work continues independently after the wait, the Agent
+ * lists it again.
+ *
+ * When a listed terminal exits or a listed tool call ends, the Agent MUST
+ * report the terminal's `exitStatus` or the tool call's final status before
+ * the snapshot that removes the item.
+ *
+ * The Agent lists a background process as a terminal. If that process is the
+ * only remaining work for a tool call, the Agent MUST NOT also list the call.
  *
  * See protocol docs: [Background Work](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle#background-work)
  */
@@ -2121,12 +2131,16 @@ export const McpServer = {
 } as const;
 
 /**
- * An initial value for a config option, sent in `configOptions` on a session setup request.
+ * One entry in the `configOptions` array of a session setup request.
  *
- * An entry has the parameters of `session/set_config_option` without `sessionId`. The Agent
- * MUST ignore an entry with an unknown `configId`, a `type` that does not match the option,
- * or a value that is not allowed. Unlike `session/set_config_option`, it does not reject the
- * request.
+ * The entry uses the same fields as `session/set_config_option` except `sessionId`.
+ * The Agent MUST reject the request with `-32602` (Invalid params) if it does
+ * not support the value `type`, even when the `configId` is unknown.
+ *
+ * For a valid request, the Agent MUST ignore an entry if the `configId` is unknown,
+ * the option expects a different value type, or the option does not accept the
+ * value when the Agent processes the entry. For example, a `select` option expects
+ * an ID. An Agent that supports `boolean` values ignores a boolean for that option.
  *
  * See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#initial-values)
  */
@@ -2234,14 +2248,18 @@ export const ReplayFrom = {
 } as const;
 
 /**
- * Request parameters for setting a session configuration option.
+ * Parameters for `session/set_config_option`.
  *
- * Agents MUST support this method for any session the Client created or resumed
- * where they advertise config options. For a child session, the child's
- * capabilities decide whether the Client can send it, and none defined today
- * permits it.
- * Agents MUST reject an unknown `configId` or invalid value with `-32602` and leave the
- * configuration unchanged.
+ * The Agent MUST support this method when it advertises config options for a
+ * session the Client created or resumed. Config options for child sessions are
+ * read-only. No child session capability currently permits this method.
+ *
+ * The Agent MUST NOT reject the request solely because foreground work is active.
+ * The Agent decides whether the change applies to work in progress or only to
+ * future work.
+ *
+ * If the `configId` is unknown or the value is invalid, the Agent MUST return
+ * `-32602` (Invalid params) and leave the configuration unchanged.
  *
  * See protocol docs: [Session Config Options](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#setting-a-config-option)
  */

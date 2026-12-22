@@ -12,8 +12,8 @@ import * as prettier from "prettier";
 import ts from "typescript";
 import { bindingModules, generateBindings } from "./generate-bindings.js";
 
-const CURRENT_V1_SCHEMA_RELEASE = "schema-v1.39.0";
-const CURRENT_V2_SCHEMA_RELEASE = "schema-v2.0.0-beta.8";
+const CURRENT_V1_SCHEMA_RELEASE = "schema-v1.39.1";
+const CURRENT_V2_SCHEMA_RELEASE = "schema-v2.0.0-beta.9";
 const CHECK_GENERATED = process.argv.includes("--check");
 
 // ── Extensible-union pipeline ────────────────────────────────────────────────

@@ -58,7 +58,10 @@
  *
  * Send initial `configOptions` in the order the Agent listed them. Each
  * entry needs a `type`, such as `"id"` or `"boolean"`. See {@link SessionBuilder}
- * for an example. The Agent skips choices that are no longer available.
+ * for an example. If the Agent does not support a `type`, it rejects the
+ * whole request. It skips choices that are no longer available. To see which
+ * choices it applied, match the options in the response by `configId`. Then
+ * compare each `currentValue` with the value you sent.
  *
  * Use `configOptions` and `availableCommands` from the `session/new` or
  * `session/resume` response. They replace both the preview and any lists
@@ -97,6 +100,17 @@
  * listed tool call or terminal with `tool_call/cancel` or `terminal/cancel`
  * while it advertises `capabilities.cancel`.
  *
+ * A terminal or tool call stays in the `background` list until it ends or
+ * until foreground work waits for it. A `pending` or `paused` tool call stays
+ * in the list too. When an item ends, the agent reports its outcome before it
+ * sends a list without it. The agent also leaves an item out while foreground
+ * work waits for it, so an item that is missing from the list has not
+ * necessarily ended.
+ *
+ * A message between two sessions can appear in both transcripts, each time
+ * with its own `messageId`. Use `senderMessageId` and `recipientMessageId` to
+ * link the two entries. Equal `messageId` values do not link them.
+ *
  * A `selected` permission outcome is not approval by itself. The agent
  * matches its `optionId` against the options it offered in that request. A
  * `reject_once` or `reject_always` option, an `optionId` that was not
@@ -112,21 +126,28 @@
  * session's roots without user action.
  *
  * When a response is lost, for example because the connection ended, the
- * request may still have taken effect. `session/resume`, `session/list`,
- * `session/options`, `session/close`, `session/delete`, `session/set_title`,
+ * request may still have taken effect. You can send these requests again with
+ * the same parameters: `session/resume`, `session/list`, `session/options`,
+ * `session/close`, `session/delete`, `session/set_title`,
  * `session/set_config_option`, `auth/login`, `auth/logout`, `auth/status`,
- * `tool_call/cancel`, and `terminal/cancel` can be sent again with the same
- * parameters. Send `session/set_config_option` again before you change that
- * option further, because a late retry overwrites the later change. A
- * repeated `session/new` creates a second session. A repeated
- * `session/prompt` inserts a second user message unless both attempts carry
- * the same `idempotencyKey` and the agent still recognizes it. A successful
- * `session/resume` does not show which keys the agent kept, so do not resend
- * an unanswered prompt automatically when a duplicate would matter. Tell the
- * user that the prompt might already have run and let them decide.
- * Notifications are not sent again. A later copy of `session/cancel` can
- * cancel newer foreground work or a newly held prompt. See
- * [Retrying requests](https://agentclientprotocol.com/protocol/v2/overview#retrying-requests).
+ * `tool_call/cancel`, and `terminal/cancel`. A retry can prompt the user
+ * again, return a different result, or fail.
+ *
+ * - Retry `session/set_config_option` or `session/set_title` before you change
+ *   the same value again. A late retry overwrites the newer value.
+ * - Retry `tool_call/cancel` or `terminal/cancel` only while the tool call or
+ *   terminal still advertises `capabilities.cancel`.
+ * - A repeated `session/new` creates a second session.
+ * - A repeated `session/prompt` inserts a second user message unless both
+ *   attempts carry the same `idempotencyKey` and the agent still recognizes
+ *   it. A successful `session/resume` does not show which keys the agent kept,
+ *   so do not resend an unanswered prompt automatically when a duplicate would
+ *   matter. Tell the user that the prompt might already have run and let them
+ *   decide.
+ * - Do not send a notification again, even after reconnecting. A second
+ *   `session/cancel` can cancel newer foreground work or a newly held prompt.
+ *
+ * See [Retrying requests](https://agentclientprotocol.com/protocol/v2/overview#retrying-requests).
  *
  * Top-level `_meta` on upsert updates, including `usage_update`, patches
  * stored metadata by key: omission leaves it unchanged, `null` clears it,

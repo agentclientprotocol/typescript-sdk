@@ -2514,27 +2514,38 @@ export type AgentRequestHandlersByMethod = {
    * available for the next option.
    *
    * Throw {@link RequestError.invalidParams} for duplicate `configId` values
-   * or a value `type` you do not support. For supported types, skip unknown
-   * options, unavailable values and choices whose type no longer matches
-   * the option. Return the resulting options in the response. Avoid sending
-   * a separate `config_option_update` to the requesting Client.
+   * or a value `type` you do not support, even if the option is unknown. For
+   * supported types, skip unknown options, unavailable values and choices
+   * whose type no longer matches the option. Return the resulting options in
+   * the response. Avoid sending a separate `config_option_update` to the
+   * requesting Client.
    *
    * If the new session is not idle, send its `state_update` after the
    * response. Clients may drop updates for a session they do not know yet.
    * The app sends the response once this handler's promise settles, so a
    * notification sent inside the handler goes out before it.
-   * If the Agent cannot apply a supplied `systemPrompt` because of its
-   * value, reject with `-32602` without creating the session.
-   * Reject a stdio MCP server whose `command` is not an absolute path with
-   * `-32602`, like a repeated server `name` or an unadvertised transport.
-   * {@link assertSupportedMcpServers} rejects all three.
-   * If a server fails to start or connect, continue without it and tell the
-   * user, for example with a `notice`.
+   *
+   * Throw `-32602`, without creating the session, for a relative `cwd` or for
+   * a `systemPrompt` whose value the Agent cannot apply. Do the same for an
+   * MCP server with a relative stdio `command`, a repeated `name`, or an
+   * unadvertised transport. {@link assertSupportedMcpServers} makes these
+   * three server checks for you. If a server fails to start or connect,
+   * continue without it and tell the user, for example with a `notice`.
    */
   [schema.AGENT_METHODS.session_new]: AgentRequestHandler<
     schema.NewSessionRequest,
     schema.NewSessionResponse
   >;
+  /**
+   * Handles `session/set_config_option`. Do not reject a change only because
+   * foreground work is active. You decide whether the change applies to that
+   * work or only to later work.
+   *
+   * Throw {@link RequestError.invalidParams} for an unknown `configId` or an
+   * invalid value, and leave the configuration unchanged. Otherwise return
+   * every option with the value that is in effect when you respond. Another
+   * change can apply first, so this can differ from the requested value.
+   */
   [schema.AGENT_METHODS.session_set_config_option]: AgentRequestHandler<
     schema.SetSessionConfigOptionRequest,
     schema.SetSessionConfigOptionResponse
@@ -2591,7 +2602,8 @@ export type AgentRequestHandlersByMethod = {
   >;
   /**
    * Handles `session/list`. Do not return child sessions. The Agent
-   * announces them on their parent session with `subagent_update`.
+   * announces them on their parent session with `subagent_update`. Throw
+   * `-32602` for an invalid `cursor` or a relative `cwd`.
    */
   [schema.AGENT_METHODS.session_list]: AgentRequestHandler<
     schema.ListSessionsRequest,
@@ -2611,13 +2623,15 @@ export type AgentRequestHandlersByMethod = {
   /**
    * Forks a session (`session/fork`). Apply initial `configOptions` to the
    * copy as for `session/new` and return the resulting options. Leave the
-   * source session unchanged.
+   * source session and its cursors unchanged. The source session does not
+   * have to be active on the connection. Throw `-32002` if it does not exist.
    *
-   * With a `cursorId`, the new session's history is the source session's
-   * history before that session cursor. Throw `-32602` for a `cursorId` the
-   * Agent did not announce on the source session, no longer accepts, or
-   * whose `capabilities` do not include `fork`. Do not fork at another
-   * position in that case.
+   * With a `cursorId`, copy all of the source session's history before the
+   * cursor and nothing after it. Use the position the cursor had when you
+   * announced it, even if the source session has newer messages. Throw
+   * `-32602` for a `cursorId` the Agent did not announce on the source
+   * session, no longer accepts, or whose `capabilities` do not include `fork`.
+   * Do not fork at another position in that case.
    *
    * Without a `cursorId`, you choose the position. Fork at the latest
    * position you can, and do not reject the request only because it has no
@@ -2721,10 +2735,11 @@ export type AgentRequestHandlersByMethod = {
    * rename sessions they found through `session/list`. Throw `-32002` for a
    * session that does not exist.
    *
-   * Respond once you have stored the title, with the title you stored. You
-   * can normalize it first, for example by trimming whitespace or truncating
-   * it. Throw `-32602`, with a message that says why, for a title you do not
-   * accept. A title that is empty after normalization always gets `-32602`.
+   * Store the title, then respond with the title you stored. If you cannot
+   * store it, throw an error. You can normalize the title first, for example
+   * by trimming whitespace or truncating it. Throw `-32602`, with a message
+   * that says why, for a title you do not accept. A title that is empty after
+   * normalization always gets `-32602`.
    *
    * Send a `session_info_update` with the stored title on each connection
    * where the session is active. On the requesting connection, send it before
@@ -2745,14 +2760,19 @@ export type AgentRequestHandlersByMethod = {
    * Report changes with `config_option_update` on other active connections.
    * The requesting Client gets the applied values in the response.
    *
+   * Accept a session that is already active on the connection, and let its
+   * foreground work continue.
+   *
    * With a `replayFrom` cursor, replay the history as `session/update`
    * notifications, then send `replay_complete` exactly once, also when the
    * replay is empty. From the time the request arrives until then, send only
-   * replayed history for the session and hold its other updates. Requests
-   * such as `session/request_permission` should wait too. Do not replay past
-   * `usage_update`, `session_info_update`, `config_option_update`, or
-   * `available_commands_update` notifications, which describe earlier
-   * values. With `/experimental/v2/unstable`, also skip `token_usage` and
+   * replayed history for the session and hold its other updates. Requests such
+   * as `session/request_permission` should wait too. If a message is still
+   * streaming, replay its content so far. Send the later chunks with the same
+   * `messageId` after `replay_complete`. Do not replay past `usage_update`,
+   * `session_info_update`, `config_option_update`, or
+   * `available_commands_update` notifications, which describe earlier values.
+   * With `/experimental/v2/unstable`, also skip `token_usage` and
    * `session_rewound`. Replay only the history that remains after a rewind.
    *
    * Omit `replay_complete` when `replayFrom` is absent or `null`, or when
@@ -2788,10 +2808,11 @@ export type AgentRequestHandlersByMethod = {
    * Return the session's `configOptions` and `availableCommands` in the
    * response when it has any. The response replaces the lists the Client
    * holds.
-   * If the Agent cannot apply a supplied `systemPrompt` because of its
-   * value, reject with `-32602` without resuming the session. Reject a
-   * child session's `sessionId` with `-32602` too: the Client reaches a
-   * child through the session it created or resumed.
+   *
+   * Throw `-32602`, without resuming the session, for a relative `cwd` or for
+   * a `systemPrompt` whose value the Agent cannot apply. Do the same for the
+   * `sessionId` of a child session. The Client reaches a child through the
+   * session it created or resumed.
    */
   [schema.AGENT_METHODS.session_resume]: AgentRequestHandler<
     schema.ResumeSessionRequest,
@@ -2867,6 +2888,8 @@ export type AgentRequestHandlersByMethod = {
    * `initialize`. Handling it must not change any Agent state, and it must not
    * fail with `-32000` (Authentication required). If a check would take long,
    * answer `state: "unknown"` and send `auth/status_update` when it completes.
+   * Skip the notification if your last `auth/status` response or
+   * `auth/status_update` on the connection already reported the same status.
    */
   [schema.AGENT_METHODS.auth_status]: AgentRequestHandler<
     schema.AuthStatusRequest,
@@ -2876,6 +2899,8 @@ export type AgentRequestHandlersByMethod = {
    * Handles `quota/status`. Answer with every pool the Agent knows about, or
    * an empty `pools` list when it has no quota data. The snapshot must be at
    * least as recent as the last `quota/status_update` sent on the connection.
+   * Skip that notification if your last `quota/status` response or
+   * `quota/status_update` on the connection already reported the same snapshot.
    */
   [schema.AGENT_METHODS.quota_status]: AgentRequestHandler<
     schema.QuotaStatusRequest,

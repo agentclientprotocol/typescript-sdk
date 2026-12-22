@@ -1291,6 +1291,8 @@ export type AgentRequestHandlersByMethod = {
    * `initialize`. Handling it must not change any agent state, and it must not
    * fail with `-32000` (Authentication required). If a check would take long,
    * answer `state: "unknown"` and send `auth/status_update` when it completes.
+   * Skip the notification if your last `auth/status` response or
+   * `auth/status_update` on the connection already reported the same status.
    */
   [schema.AGENT_METHODS.auth_status]: AgentRequestHandler<
     schema.AuthStatusRequest,

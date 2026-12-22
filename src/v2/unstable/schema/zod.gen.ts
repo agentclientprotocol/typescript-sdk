@@ -16,11 +16,15 @@ import {
 import * as z from "zod/v4";
 
 /**
- * A JSON-RPC request ID: a string or an integer. Unlike base JSON-RPC, it MUST NOT be `null`.
+ * A string or integer that identifies a JSON-RPC request.
  *
- * The receiver MUST reply with the same value in the response. Each side chooses IDs for its own
- * requests, so the same ID can be in use in both directions. A sender MUST NOT reuse an ID while
- * a request with it is still awaiting a response.
+ * The receiver MUST return the same ID in its response. Each side chooses
+ * IDs independently, so the same ID can be in use in both directions. A
+ * sender MUST NOT reuse an ID while a request with that ID is awaiting a response.
+ *
+ * A sender MUST NOT use `null` as a request ID. Notifications omit `id`.
+ * If a message includes both `method` and `id: null`, the receiver MUST
+ * respond with `-32600` (Invalid request) and `id: null`.
  */
 export const zRequestId = z.union([wideInt(), z.string()]);
 
@@ -481,13 +485,20 @@ export const zTerminal = z.object({
 });
 
 /**
- * A display-only reference to another session that this tool call operates on,
- * such as a subagent it created, delegated to, or is waiting on.
+ * A display-only reference to a session the tool call operates on.
  *
- * The referenced session MUST already be known to the Client through ordinary
- * session setup or a `subagent_update` announcement. The reference does not
- * establish ownership, grant any Client-initiated controls, or report that the
- * referenced session received or finished any work.
+ * For example, a tool call that waits for several subagents can include
+ * one reference for each child.
+ *
+ * The Agent MUST use a session ID the Client already knows from session
+ * setup or a `subagent_update` announcement, with one exception. A replayed
+ * tool call can keep the recorded ID of an unavailable session.
+ *
+ * A reference does not announce a session, establish ownership, or give
+ * the Client control over it. It does not show whether the session received
+ * or finished any work.
+ *
+ * See protocol docs: [Sessions](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#sessions)
  */
 export const zSessionReference = z.object({
   sessionId: zSessionId,
@@ -2416,10 +2427,11 @@ export const zDeleteSessionResponse = z.object({
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Response from forking an existing session.
+ * Result of `session/fork`. The new session is active on this connection.
  *
- * The new session is active once the Agent responds. The response carries none
- * of the copied history. A Client that shows it calls `session/resume` with `replayFrom` for the new session.
+ * The response does not include the copied history. To replay it, the Client
+ * calls `session/resume` with the new session's ID and `replayFrom` set to
+ * `{ "type": "start" }`.
  *
  * @experimental
  */
@@ -2539,13 +2551,23 @@ export const zBackgroundSubagent = z.object({
 });
 
 /**
- * One piece of work running independently of the session's foreground work.
+ * An item in the `background` list of a `state_update` snapshot.
+ * Each item identifies work that continues independently of foreground work.
  *
- * Items reference entities the Client already tracks. The Agent MUST announce each item
- * before the first snapshot that lists it, and MUST report a terminal's `exitStatus` or a
- * tool call's final status before the snapshot that removes it. Each piece of work is
- * listed once: process-backed work is listed as its terminal, and the Agent MUST NOT
- * also list a tool call whose only live work is a listed terminal.
+ * The Agent MUST announce each item before the first snapshot that lists it.
+ * The Agent MUST keep a listed terminal or tool call in each new `background`
+ * list until the work ends or moves to the foreground.
+ *
+ * While foreground work waits for an item, the Agent leaves that item out of
+ * `background`. If the work continues independently after the wait, the Agent
+ * lists it again.
+ *
+ * When a listed terminal exits or a listed tool call ends, the Agent MUST
+ * report the terminal's `exitStatus` or the tool call's final status before
+ * the snapshot that removes the item.
+ *
+ * The Agent lists a background process as a terminal. If that process is the
+ * only remaining work for a tool call, the Agent MUST NOT also list the call.
  *
  * See protocol docs: [Background Work](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle#background-work)
  *
@@ -4452,13 +4474,17 @@ export const zCompleteElicitationNotification = z.object({
 /**
  * Notification the Agent sends when its authentication status changes.
  *
- * Carries the same fields as the `auth/status` response. Each notification is a
- * complete snapshot that replaces the status the Client holds. It applies to the
- * whole connection, not to one session.
+ * Each notification has the same fields as an `auth/status` result. It is a
+ * complete snapshot that replaces the status the Client holds for the
+ * whole connection.
  *
- * Agents that advertise the `auth.status` capability MAY send it at any time after
- * `initialize`, and SHOULD only send it when the reported status differs from the
- * last one sent on the connection.
+ * Agents that advertise `auth.status` MAY send `auth/status_update` at any
+ * time after `initialize`.
+ *
+ * After the first snapshot, the Agent SHOULD send an update only if the new
+ * snapshot differs from the previous one. The previous snapshot is the
+ * `auth/status` result or `auth/status_update` notification the Agent sent
+ * most recently on the same connection.
  *
  * See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/draft/authentication#status-updates)
  */
@@ -4476,12 +4502,19 @@ export const zAuthStatusUpdateNotification = z.object({
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Notification sent by the Agent when the quota data it holds changes.
+ * Notification the Agent sends when its quota data changes.
  *
- * Carries the same fields as the `quota/status` response. Each notification is a full
- * snapshot that replaces the one the Client holds. Agents that advertise the `quota`
- * capability MAY send it at any time after `initialize`, and SHOULD NOT send a snapshot
- * that is the same as the last one sent on the connection.
+ * Each notification has the same fields as a `quota/status` result. It is a
+ * complete snapshot that replaces the quota data the Client holds for the
+ * whole connection.
+ *
+ * Agents that advertise `quota` MAY send `quota/status_update` at any time
+ * after `initialize`.
+ *
+ * The Agent SHOULD NOT send `quota/status_update` if it would repeat the
+ * previous quota snapshot. The previous snapshot is the `quota/status`
+ * result or `quota/status_update` notification the Agent sent most recently
+ * on the same connection.
  *
  * @experimental
  */
@@ -5064,12 +5097,16 @@ export const zSystemPrompt = z.object({
 });
 
 /**
- * An initial value for a config option, sent in `configOptions` on a session setup request.
+ * One entry in the `configOptions` array of a session setup request.
  *
- * An entry has the parameters of `session/set_config_option` without `sessionId`. The Agent
- * MUST ignore an entry with an unknown `configId`, a `type` that does not match the option,
- * or a value that is not allowed. Unlike `session/set_config_option`, it does not reject the
- * request.
+ * The entry uses the same fields as `session/set_config_option` except `sessionId`.
+ * The Agent MUST reject the request with `-32602` (Invalid params) if it does
+ * not support the value `type`, even when the `configId` is unknown.
+ *
+ * For a valid request, the Agent MUST ignore an entry if the `configId` is unknown,
+ * the option expects a different value type, or the option does not accept the
+ * value when the Agent processes the entry. For example, a `select` option expects
+ * an ID. An Agent that supports `boolean` values ignores a boolean for that option.
  *
  * See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#initial-values)
  *
@@ -5152,6 +5189,8 @@ export const zSessionArchiveFilter = z.union([
 
 /**
  * Request parameters for listing existing sessions.
+ *
+ * `session/list` is read-only. It does not resume or modify any session.
  */
 export const zListSessionsRequest = z.object({
   cwd: zAbsolutePath.nullish(),
@@ -5181,12 +5220,16 @@ export const zDeleteSessionRequest = z.object({
  *
  * This capability is not part of the spec yet, and may be removed or changed at any point.
  *
- * Request parameters for forking an existing session.
+ * Parameters for [forking a session](https://agentclientprotocol.com/protocol/v2/draft/session-fork)
+ * with an Agent that advertises `session.fork`.
  *
- * Creates a new session from the history of an existing one. The source session
- * does not change.
+ * The Agent MUST copy all of the source session's history before the fork
+ * point and nothing after it. The Agent MUST NOT change the source session
+ * or invalidate its cursors as part of the fork.
  *
- * Only available if the Agent supports the `session.fork` capability.
+ * For requests on the new session, the Agent MUST NOT accept a `cursorId`
+ * it issued only for the source session. If the same `cursorId` appears
+ * in both sessions, it identifies a separate cursor in each.
  *
  * @experimental
  */
@@ -5347,11 +5390,14 @@ export const zSessionOptionsRequest = z.object({
  *
  * Only available if the Agent supports the `session.title` capability.
  *
- * The session does not need to be active on the connection, so Clients can rename sessions
- * they found through `session/list`. A session that does not exist gets `-32002`.
+ * The Agent MUST NOT reject the request solely because the session isn't
+ * active on this connection. If the session does not exist, the Agent MUST
+ * respond with `-32002` (Resource not found) and copy `params.sessionId` to
+ * `data.sessionId`.
  *
- * The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
- * replace the title with one it generates.
+ * The Agent MUST store the title before returning success. If it cannot store
+ * the title, it returns an error. The Agent SHOULD NOT replace the stored
+ * title with one it generates.
  *
  * See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v2/draft/session-titles#setting-a-title)
  */
@@ -5461,16 +5507,21 @@ export const zCloseSessionRequest = z.object({
 /**
  * Request parameters for cancelling one tool call.
  *
- * Clients MUST NOT send it unless the tool call currently advertises `capabilities.cancel`.
+ * The Client MUST NOT send `tool_call/cancel` unless the tool call currently
+ * advertises `capabilities.cancel`.
  *
- * The Agent responds once it has accepted the cancellation. The response does not mean
- * the work has stopped. The Agent confirms it with a `tool_call_update` to a final
- * status: normally `cancelled`, or `completed` or `failed` if the work finished first.
+ * An empty result means the Agent accepted the request. The tool call can
+ * still be running. A `tool_call_update` reports the final status, usually
+ * `cancelled`. If the work finished first, the Agent MAY report `completed`
+ * or `failed`.
  *
- * The Agent responds with `-32602` if the tool call is unknown, already final, or not
- * cancellable. Cancelling a tool call does not change the foreground state by itself.
+ * An Agent that implements `tool_call/cancel` MUST respond with `-32602` (Invalid params)
+ * if the tool call is unknown, has a final status, or cannot be cancelled.
+ * This includes a tool call that does not advertise `capabilities.cancel`.
  *
- * See protocol docs: [Cancelling Tool Calls](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#cancelling-tool-calls)
+ * Cancelling a tool call does not change the foreground state by itself.
+ *
+ * See protocol docs: [Cancelling tool calls](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#cancelling-tool-calls)
  */
 export const zCancelToolCallRequest = z.object({
   sessionId: zSessionId,
@@ -5484,17 +5535,21 @@ export const zCancelToolCallRequest = z.object({
 /**
  * Request parameters for cancelling one terminal.
  *
- * Clients MUST NOT send it unless the terminal currently advertises `capabilities.cancel`.
+ * The Client MUST NOT send `terminal/cancel` unless the terminal currently
+ * advertises `capabilities.cancel`.
  *
- * The Agent responds once it has accepted the cancellation. The response does not mean
- * the work has stopped. The Agent confirms it with a `terminal_update` that sets
- * `exitStatus`. Cancelling stops the process but does not release the terminal, and does
- * not change the status of a tool call that references it.
+ * An empty result means the Agent accepted the request. The process can
+ * still be running. The Agent confirms that it has stopped by setting
+ * `exitStatus` in a `terminal_update`.
  *
- * The Agent responds with `-32602` if the terminal is unknown, has already exited, or is not
- * cancellable. Cancelling a terminal does not change the foreground state by itself.
+ * An Agent that implements `terminal/cancel` MUST respond with `-32602` (Invalid params)
+ * if the terminal is unknown, has exited, or cannot be cancelled.
+ * This includes a terminal that does not advertise `capabilities.cancel`.
  *
- * See protocol docs: [Cancelling Terminals](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#cancelling-terminals)
+ * Cancelling a terminal does not release it, change the status of a tool
+ * call that references it, or change the foreground state by itself.
+ *
+ * See protocol docs: [Cancelling terminals](https://agentclientprotocol.com/protocol/v2/draft/tool-calls#cancelling-terminals)
  */
 export const zCancelTerminalRequest = z.object({
   sessionId: zSessionId,
@@ -5506,14 +5561,18 @@ export const zCancelTerminalRequest = z.object({
 });
 
 /**
- * Request parameters for setting a session configuration option.
+ * Parameters for `session/set_config_option`.
  *
- * Agents MUST support this method for any session the Client created or resumed
- * where they advertise config options. For a child session, the child's
- * capabilities decide whether the Client can send it, and none defined today
- * permits it.
- * Agents MUST reject an unknown `configId` or invalid value with `-32602` and leave the
- * configuration unchanged.
+ * The Agent MUST support this method when it advertises config options for a
+ * session the Client created or resumed. Config options for child sessions are
+ * read-only. No child session capability currently permits this method.
+ *
+ * The Agent MUST NOT reject the request solely because foreground work is active.
+ * The Agent decides whether the change applies to work in progress or only to
+ * future work.
+ *
+ * If the `configId` is unknown or the value is invalid, the Agent MUST return
+ * `-32602` (Invalid params) and leave the configuration unchanged.
  *
  * See protocol docs: [Session Config Options](https://agentclientprotocol.com/protocol/v2/draft/session-config-options#setting-a-config-option)
  *
