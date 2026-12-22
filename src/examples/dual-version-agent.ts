@@ -80,8 +80,8 @@ type V2Session = {
    * keys are never sent to the Client.
    */
   promptKeys: Map<v2.IdempotencyKey, KeyedPrompt>;
-  /** Settles when the history replay in progress has sent `replay_complete`. */
-  replay?: Promise<void>;
+  /** Settles when the latest `session/resume` has sent its updates. */
+  resume?: Promise<void>;
 };
 
 // Advertising `options` covers both previews and initial values. This Agent
@@ -170,38 +170,10 @@ const v2Agent = v2
       session.briefGreeting,
       params.configOptions,
     );
-    if (params.replayFrom) {
-      // The history up to here is replayed. A turn that is still running sends
-      // its later updates through `sendV2Update`, which holds them until
-      // `replay_complete` is sent.
-      const replay = replayV2History(params.sessionId, client, [
-        ...session.history,
-      ]);
-      const settled = replay.then(
-        () => {},
-        () => {},
-      );
-      session.replay = settled;
-      try {
-        await replay;
-      } finally {
-        if (session.replay === settled) {
-          session.replay = undefined;
-        }
-      }
-    }
-
-    session.active = true;
-    // Report the current state after replay, or right away without replay.
+    const resume = resumeV2Session(params, client, session);
+    session.resume = resume.catch(() => {});
+    await resume;
     // The response carries the applied options, so no config update is needed.
-    await client.notify(v2.methods.client.session.update, {
-      sessionId: params.sessionId,
-      update: { sessionUpdate: "session_info_update" },
-    });
-    await client.notify(v2.methods.client.session.update, {
-      sessionId: params.sessionId,
-      update: { sessionUpdate: "state_update", ...session.state },
-    });
     return { configOptions: greetingOptions(session.briefGreeting) };
   })
   .onRequest(
@@ -222,7 +194,7 @@ const v2Agent = v2
         sessionUpdate: "config_option_update",
         configOptions: greetingOptions(session.briefGreeting),
       });
-      // Another change can apply while the update waits for a replay, so read
+      // Another change can apply while the update waits for a resume, so read
       // the current value again.
       return { configOptions: greetingOptions(session.briefGreeting) };
     },
@@ -231,6 +203,9 @@ const v2Agent = v2
     // Closing is idempotent: closing an unknown or already closed session
     // succeeds.
     const session = v2Sessions.get(params.sessionId);
+    // A resume in progress makes the session active when it finishes, so
+    // close the session after that.
+    await session?.resume;
     if (!session?.active) return;
     // The session stops being active right away. A prompt that arrives while
     // its work is being cancelled is not inserted, so nothing is sent for the
@@ -430,30 +405,35 @@ function insertV2Prompt(
 }
 
 /**
- * Replays `history`, then marks the end of the replay with `replay_complete`.
- * The marker is sent exactly once per replay, also when the history is empty.
+ * Replays the history when the Client asked for it, reports the current state,
+ * and makes the session active. `replay_complete` is sent exactly once per
+ * replay, also when the history is empty.
  */
-async function replayV2History(
-  sessionId: string,
+async function resumeV2Session(
+  { sessionId, replayFrom }: v2.ResumeSessionRequest,
   client: v2.AgentContext,
-  history: v2.SessionUpdate[],
+  session: V2Session,
 ): Promise<void> {
-  for (const update of history) {
-    await client.notify(v2.methods.client.session.update, {
-      sessionId,
-      update,
-    });
+  const send = (update: v2.SessionUpdate) =>
+    client.notify(v2.methods.client.session.update, { sessionId, update });
+
+  if (replayFrom) {
+    // Copy the history first. A turn that is still running can add to it, and
+    // sends those updates itself once the resume is done.
+    for (const update of [...session.history]) {
+      await send(update);
+    }
+    await send({ sessionUpdate: "replay_complete" });
   }
-  await client.notify(v2.methods.client.session.update, {
-    sessionId,
-    update: { sessionUpdate: "replay_complete" },
-  });
+  await send({ sessionUpdate: "session_info_update" });
+  await send({ sessionUpdate: "state_update", ...session.state });
+  session.active = true;
 }
 
 /**
  * Sends a live update. From the time a `session/resume` request with
  * `replayFrom` arrives until its `replay_complete` is sent, the agent sends
- * only replayed history for the session, so live updates wait for the replay
+ * only replayed history for the session, so live updates wait for the resume
  * to finish.
  */
 async function sendV2Update(
@@ -462,7 +442,7 @@ async function sendV2Update(
   session: V2Session,
   update: v2.SessionUpdate,
 ): Promise<void> {
-  await session.replay;
+  await session.resume;
   await client.notify(v2.methods.client.session.update, { sessionId, update });
 }
 
@@ -588,8 +568,8 @@ async function runV2ToolCall(
       ...session.state,
     });
     // A permission request is not history either, so it also waits for a
-    // replay in progress.
-    await session.replay;
+    // resume in progress.
+    await session.resume;
     // `stopWaitingOnCancel` makes an abort send `$/cancel_request` and reject
     // with `-32800` right away. The Client still answers, normally with the
     // `cancelled` outcome, and the SDK drops that late answer.
