@@ -9,6 +9,7 @@ This directory contains examples using the [ACP](https://agentclientprotocol.com
 - [`http-client.ts`](./http-client.ts) - A minimal client using `createHttpStream`
 - [`ws-client.ts`](./ws-client.ts) - A minimal client using `createWebSocketStream`
 - [`mcp-over-acp-client.ts`](./mcp-over-acp-client.ts) and [`mcp-over-acp-agent.ts`](./mcp-over-acp-agent.ts) - A client providing MCP tools over its ACP connection to an agent in a separate process, which calls them directly and through a loopback HTTP bridge (unstable)
+- [`quota.ts`](./quota.ts) - An agent that reports its usage limits with `quota/status` and `quota/status_update`, and a client that shows them and handles the Quota exceeded error (unstable)
 
 ## Running the Agent
 
