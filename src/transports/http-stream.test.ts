@@ -204,6 +204,33 @@ describe("createHttpStream", () => {
     }
   });
 
+  it("can send initialize again when a rejection created no connection", async () => {
+    const initializeError = {
+      jsonrpc: "2.0",
+      id: initializeRequest.id,
+      error: { code: -32602, message: "Invalid params" },
+    };
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: vi
+        .fn(createControlledFetch().fetch)
+        .mockResolvedValueOnce(Response.json(initializeError)),
+    });
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+
+    try {
+      await writer.write(initializeRequest);
+      expect(await readMessage(reader)).toEqual(initializeError);
+
+      await writer.write(initializeRequest);
+      expect(await readMessage(reader)).toEqual(initializeResponse);
+    } finally {
+      reader.releaseLock();
+      writer.releaseLock();
+      await closeStream(stream);
+    }
+  });
+
   it("errors and clears local resources when initialize POST fails", async () => {
     const clearSpy = vi.spyOn(MemoryAcpCookieStore.prototype, "clear");
     const controlledFetch = createControlledFetch({

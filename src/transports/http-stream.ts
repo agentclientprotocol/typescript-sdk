@@ -134,6 +134,9 @@ export {
  * write and closes the transport. A delivery failure is reported on
  * `readable`, as described below, and later writes reject with it.
  *
+ * If the agent rejects `initialize`, its error response arrives on `readable`
+ * and the stream stays open, so the client can write `initialize` again.
+ *
  * Closing `writable` or cancelling `readable` sends the queued notifications
  * and responses before closing the connection, and rejects if a failure
  * discarded some of them. Closing gives up on them after 10 seconds, which
@@ -382,11 +385,8 @@ class HttpStreamTransport {
         );
       }
 
-      const connectionId = response.headers.get(HEADER_CONNECTION_ID);
-      if (!connectionId) {
-        throw new Error("ACP initialize response missing Acp-Connection-Id");
-      }
-
+      const connectionId =
+        response.headers.get(HEADER_CONNECTION_ID) ?? undefined;
       cleanupConnectionId = connectionId;
       this.throwIfClosed();
 
@@ -406,6 +406,12 @@ class HttpStreamTransport {
         throw new Error(
           "ACP initialize response id did not match initialize request",
         );
+      }
+
+      // A server can reject `initialize` without creating a connection. The
+      // next `initialize` then creates one.
+      if (!connectionId && !("error" in body)) {
+        throw new Error("ACP initialize response missing Acp-Connection-Id");
       }
 
       this.connectionId = connectionId;
