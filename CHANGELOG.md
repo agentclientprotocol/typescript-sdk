@@ -2,6 +2,22 @@
 
 Migration guide: [Stable and unstable protocol entrypoints](MIGRATION_STABLE_UNSTABLE.md).
 
+## [2.16.0](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.15.0...v2.16.0) (2026-12-22)
+
+
+### Features
+
+* update to schema v1.39.0 and v2.0.0-beta.8 ([#405](https://github.com/agentclientprotocol/typescript-sdk/issues/405)) ([534bc5c](https://github.com/agentclientprotocol/typescript-sdk/commit/534bc5ce758411e8760b24935db88a588ffc25c5))
+
+
+### Bug Fixes
+
+* **examples:** keep a session closed when the close arrives during a resume ([#409](https://github.com/agentclientprotocol/typescript-sdk/issues/409)) ([276c6ac](https://github.com/agentclientprotocol/typescript-sdk/commit/276c6acad9cf605a9a7332be3378427a66252a2f))
+* **transports:** answer a null initialize ID with an invalid request error ([#408](https://github.com/agentclientprotocol/typescript-sdk/issues/408)) ([4f30e73](https://github.com/agentclientprotocol/typescript-sdk/commit/4f30e73ca60c5bc6ebe97e9cb1e6c82f952ef361))
+* **transports:** let clients send initialize again ([#411](https://github.com/agentclientprotocol/typescript-sdk/issues/411)) ([e830675](https://github.com/agentclientprotocol/typescript-sdk/commit/e830675bc2a699d0912016bb1df6979550857b1b))
+* **transports:** report a failed initialize that created no HTTP connection ([#412](https://github.com/agentclientprotocol/typescript-sdk/issues/412)) ([c1d20b6](https://github.com/agentclientprotocol/typescript-sdk/commit/c1d20b66d6846353bd4c570836dd87f7e669d120))
+* update to schema v1.39.1 and v2.0.0-beta.9 ([#407](https://github.com/agentclientprotocol/typescript-sdk/issues/407)) ([7cc3f24](https://github.com/agentclientprotocol/typescript-sdk/commit/7cc3f24521a384816db7ce4008bd0b6251832fb6))
+
 ## [2.15.0](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.14.0...v2.15.0) (2026-12-11)
 
 
