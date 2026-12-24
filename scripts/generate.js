@@ -55,6 +55,9 @@ const CHECK_GENERATED = process.argv.includes("--check");
 // sibling's tag (untaggedFallback; see annotateUntaggedFallbacks), and
 // `if`/`then` pairs that make one string key require another
 // (requireCompanionKey; see annotateCompanionKeys).
+// The resolvers also wrap arrays and records in limitIssues, so that parsing
+// stops early when many items are invalid. generateSchema fails if one is left
+// unwrapped.
 const V1_EXTENSIBLE_UNIONS = [
   "CreateElicitationRequest",
   "CreateElicitationResponse",
@@ -414,6 +417,17 @@ async function generateSchema(config, checkGenerated) {
           `the union resolver's handling may have drifted from the schema`,
       );
     }
+  }
+  // Every array and record needs limitIssues, except a record of unknown values,
+  // whose items are never invalid.
+  const unlimited = zod.match(
+    /(?<!limitIssues\(\s*)z\.(array|record)\((?!z\.string\(\), z\.unknown\(\)\)).*/g,
+  );
+  if (unlimited) {
+    throw new Error(
+      `[${config.name}] Expected limitIssues around these schemas in ` +
+        `zod.gen.ts:\n  ${unlimited.join("\n  ")}`,
+    );
   }
   await fs.writeFile(zodPath, zod);
 
@@ -1849,7 +1863,8 @@ function createDeserializationResolvers(
 ) {
   return {
     array(ctx) {
-      const base = ctx.schema["x-deserialize-skip-invalid-items"]
+      const skipsInvalidItems = ctx.schema["x-deserialize-skip-invalid-items"];
+      const base = skipsInvalidItems
         ? vecSkipErrorExpression(ctx, schemaDeserializeImport)
         : ctx.nodes.base(ctx);
 
@@ -1864,6 +1879,13 @@ function createDeserializationResolvers(
         if (maxLengthResult) ctx.chain.current = maxLengthResult;
       }
 
+      if (!skipsInvalidItems) {
+        ctx.chain.current = limitIssuesExpression(
+          ctx,
+          ctx.chain.current,
+          schemaDeserializeImport,
+        );
+      }
       return ctx.chain.current;
     },
 
@@ -1955,8 +1977,18 @@ function createDeserializationResolvers(
         !hasDefaultOnNullProperties(ctx.schema) &&
         !open
       ) {
-        return forbiddenKeys || companionKey
-          ? restoreKeyRules(ctx.nodes.base(ctx))
+        if (forbiddenKeys || companionKey) {
+          return restoreKeyRules(ctx.nodes.base(ctx));
+        }
+        // hey-api emits an object schema with typed `additionalProperties` as a
+        // record.
+        const values = ctx.schema.additionalProperties;
+        return values && values.type !== "unknown"
+          ? limitIssuesExpression(
+              ctx,
+              ctx.nodes.base(ctx),
+              schemaDeserializeImport,
+            )
           : undefined;
       }
 
@@ -2365,6 +2397,18 @@ function vecSkipErrorExpression(ctx, schemaDeserializeImport) {
   return ctx
     .$(vecSkipError)
     .call(ctx.applyModifiers(ctx.childResults[0], { optional: false }).chain);
+}
+
+function limitIssuesExpression(ctx, expression, schemaDeserializeImport) {
+  return ctx
+    .$(
+      schemaDeserializeSymbol(
+        ctx.plugin,
+        "limitIssues",
+        schemaDeserializeImport,
+      ),
+    )
+    .call(expression);
 }
 
 function defaultOnErrorExpression(
