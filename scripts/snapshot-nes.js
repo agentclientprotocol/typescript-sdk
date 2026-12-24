@@ -78,7 +78,11 @@ const selectedZod = closure(
   zod,
   [...selectedTypes].map((name) => `z${name}`),
 );
-const validators = extract(zod, selectedZod);
+// generate.js wraps arrays in limitIssues too. See its header comment.
+const validators = extract(zod, selectedZod).replace(
+  /\bz\.array\(\w+\)/g,
+  "limitIssues($&)",
+);
 const helperImport = zodSource.statements.find(
   (node) =>
     ts.isImportDeclaration(node) &&
@@ -94,7 +98,7 @@ const files = new Map([
   ["types.gen.ts", extract(types, selectedTypes)],
   [
     "zod.gen.ts",
-    `import { ${helpers.join(", ")} } from "../../core/schema-deserialize.js";\n` +
+    `import { ${helpers.join(", ")}, limitIssues } from "../../core/schema-deserialize.js";\n` +
       'import * as z from "zod/v4";\n\n' +
       validators,
   ],

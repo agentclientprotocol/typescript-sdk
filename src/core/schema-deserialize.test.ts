@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod/v4";
 
 import {
@@ -6,6 +6,7 @@ import {
   exactlyOneByRequiredKeys,
   excludeKnownTags,
   forbidKeys,
+  limitIssues,
   preserveCustomPayload,
   requireCompanionKey,
   untaggedFallback,
@@ -346,5 +347,39 @@ describe("untaggedFallback", () => {
     if (!result.success) {
       expect(result.error.issues[0]!.path).toEqual(["value"]);
     }
+  });
+});
+
+describe("limitIssues", () => {
+  const item = z.object({ name: z.string() });
+  const array = z.array(item).min(1);
+  const record = z.record(z.string(), item);
+
+  it.each([
+    ["a valid array", array, [{ name: "a", extra: 1 }]],
+    ["an array with invalid items", array, [{ name: "a" }, { name: 1 }, 2]],
+    ["an array that is too short", array, []],
+    ["a valid record", record, { a: { name: "a", extra: 1 } }],
+    ["a record with invalid values", record, { a: { name: 1 }, b: 2 }],
+    ["an array in place of a record", record, [{ name: "a" }]],
+  ])("parses %s like the schema it wraps", (_, schema, value) => {
+    const input = structuredClone(value);
+    const expected = schema.safeParse(value);
+    const result = limitIssues(schema).safeParse(input);
+    expect(result.data).toEqual(expected.data);
+    expect(result.error?.issues).toEqual(expected.error?.issues);
+    expect(input).toEqual(value);
+  });
+
+  it("stops parsing items after 20 issues", () => {
+    const parseItem = vi.fn(() => false);
+    const invalid = z.unknown().refine(parseItem);
+    const items = Array(1000).fill(0);
+
+    limitIssues(z.array(invalid)).safeParse(items);
+    expect(parseItem).toHaveBeenCalledTimes(20);
+
+    limitIssues(z.record(z.string(), invalid)).safeParse({ ...items });
+    expect(parseItem).toHaveBeenCalledTimes(40);
   });
 });

@@ -3,10 +3,14 @@ import * as z from "zod/v4";
 type Fallback<Output> = () => Output;
 const skippedItem = Symbol("skippedItem");
 
+/** The number of issues at which `limitIssues` stops parsing items. */
+const MAX_COLLECTION_ISSUES = 20;
+
 /**
  * Parses `value` with `schema` for one of the helpers below. On success it
  * returns the parsed value. On failure it adds the issues to `context` and
- * returns `z.NEVER`, so the parse that called the helper reports them.
+ * returns `z.NEVER`, so the parse that called the helper reports them. `path`
+ * is where `value` sits inside the value that the helper is parsing.
  *
  * It uses the schema's Standard Schema `validate` method instead of
  * `safeParse`. The helpers only need the issues, and from zod 4.6 `validate`
@@ -18,6 +22,7 @@ function parseNested<Schema extends z.ZodType>(
   schema: Schema,
   value: unknown,
   context: z.core.$RefinementCtx,
+  path: PropertyKey[] = [],
 ): z.output<Schema> {
   const result = schema["~standard"].validate(value);
   if (result instanceof Promise) {
@@ -32,9 +37,52 @@ function parseNested<Schema extends z.ZodType>(
   for (const issue of result.issues) {
     // zod reports its own issues through `validate`. They have every field of
     // a raw issue except `input`, so add it back.
-    context.addIssue({ ...issue, input: value } as z.core.$ZodRawIssue);
+    context.addIssue({
+      ...issue,
+      path: [...path, ...(issue.path ?? [])],
+      input: value,
+    } as z.core.$ZodRawIssue);
   }
   return z.NEVER;
+}
+
+/**
+ * Limits how many issues an array or record schema reports. Parsing stops at
+ * the first item that brings the total to 20 issues, and the later items are
+ * not checked. Valid values parse exactly as they do with `schema`.
+ *
+ * On its own, zod checks every item and keeps every issue. For a long array of
+ * invalid items that is slow, and the error is too long to be useful.
+ *
+ * The generated schemas use this for every array and record whose items can
+ * be invalid. `vecSkipError` does not need it, because it discards the issues
+ * of each item it skips.
+ *
+ * @example
+ * ```ts
+ * const zNames = limitIssues(z.array(z.string()).min(1));
+ * ```
+ */
+export function limitIssues<
+  Schema extends z.ZodArray | z.ZodRecord<z.ZodString, z.ZodType>,
+>(schema: Schema): z.ZodType<z.output<Schema>, z.input<Schema>> {
+  const isArray = schema instanceof z.ZodArray;
+  const itemSchema = (isArray ? schema.element : schema.valueType) as z.ZodType;
+  // Checks everything except the items, such as the type and `min`. It returns
+  // a copy, so the items can be replaced in place.
+  const container: z.ZodType = isArray
+    ? schema.clone({ ...schema.def, element: z.unknown() })
+    : schema.clone({ ...schema.def, valueType: z.unknown() });
+
+  return container.transform((value, context) => {
+    const items = value as Record<PropertyKey, unknown>;
+    const keys = Array.isArray(value) ? value.keys() : Object.keys(items);
+    for (const key of keys) {
+      items[key] = parseNested(itemSchema, items[key], context, [key]);
+      if (context.issues.length >= MAX_COLLECTION_ISSUES) break;
+    }
+    return items;
+  }) as unknown as z.ZodType<z.output<Schema>, z.input<Schema>>;
 }
 
 export function defaultOnError<Schema extends z.ZodType>(

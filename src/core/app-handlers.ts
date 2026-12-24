@@ -11,7 +11,9 @@ import type {
  * Parser used by custom methods to validate or transform raw JSON-RPC params.
  *
  * A Zod schema can be passed directly because schemas expose a compatible
- * `parse(...)` method.
+ * `parse(...)` method. When a request fails to parse, the peer receives an
+ * "Invalid params" error that lists the schema's issues. With more than 100
+ * issues, the error gives only their number and the first message.
  */
 export type ParamsParser<Params> =
   | {

@@ -1512,6 +1512,32 @@ describe("Connection", () => {
         });
       });
 
+      it.each([
+        [
+          AGENT_METHODS.session_new,
+          { cwd: "/", mcpServers: Array(100_000).fill(0) },
+        ],
+        ["vendor/items", Array(100_000).fill(0)],
+      ])(
+        "keeps the error small when %s receives many invalid items",
+        async (method, params) => {
+          const appAgent = createAgent({ name: "invalid-items-agent" })
+            .onRequest(AGENT_METHODS.session_new, () => ({ sessionId: "s1" }))
+            .onRequest("vendor/items", z3.array(z3.string()), () => ({}));
+
+          const error: unknown = await createClient({
+            name: "invalid-items-client",
+          })
+            .connectWith(connectionTarget(appAgent), (agent) =>
+              agent.request(method, params),
+            )
+            .catch((reason: unknown) => reason);
+
+          expect(error).toMatchObject({ code: -32602 });
+          expect(JSON.stringify(error).length).toBeLessThan(10_000);
+        },
+      );
+
       it("propagates agent-to-client request errors through prompt handlers", async () => {
         let successCalled = false;
 

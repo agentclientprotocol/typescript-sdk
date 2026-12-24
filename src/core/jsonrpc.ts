@@ -539,7 +539,17 @@ function errorDetails(error: unknown): unknown {
   return undefined;
 }
 
-function isZodError(error: unknown): error is { format(): unknown } {
+/**
+ * The most validation issues that an error response lists. The generated
+ * schemas stop early, but the parser of a custom method can report an issue
+ * for every item it receives, which would make the response too long to be
+ * useful.
+ */
+const MAX_REPORTED_ISSUES = 100;
+
+function isZodError(
+  error: unknown,
+): error is { issues: { message: string }[]; format(): unknown } {
   return (
     typeof error === "object" &&
     error !== null &&
@@ -578,7 +588,16 @@ function errorToResult<T>(error: unknown): Result<T> {
   }
 
   if (isZodError(error)) {
-    return RequestError.invalidParams(error.format()).toResult();
+    const { issues } = error;
+    return RequestError.invalidParams(
+      issues.length > MAX_REPORTED_ISSUES
+        ? {
+            _errors: [
+              `${issues.length} validation issues, starting with: ${issues[0].message}`,
+            ],
+          }
+        : error.format(),
+    ).toResult();
   }
 
   const details = errorDetails(error);

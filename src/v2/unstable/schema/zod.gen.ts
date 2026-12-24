@@ -7,6 +7,7 @@ import {
   exactlyOneByRequiredKeys,
   excludeKnownTags,
   forbidKeys,
+  limitIssues,
   preserveCustomPayload,
   requireCompanionKey,
   requiredDefaultOnError,
@@ -749,7 +750,7 @@ export const zRequestPermissionRequest = z.object({
   title: z.string(),
   description: defaultOnError(z.string().nullish(), () => undefined),
   subject: zRequestPermissionSubject.nullish(),
-  options: z.array(zPermissionOption).min(1),
+  options: limitIssues(z.array(zPermissionOption).min(1)),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -836,8 +837,8 @@ export const zStringPropertySchema = z.object({
     .nullish(),
   format: zStringFormat.nullish(),
   default: defaultOnError(z.string().nullish(), () => undefined),
-  enum: z.array(z.string()).min(1).nullish(),
-  oneOf: z.array(zEnumOption).min(1).nullish(),
+  enum: limitIssues(z.array(z.string()).min(1)).nullish(),
+  oneOf: limitIssues(z.array(zEnumOption).min(1)).nullish(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -891,7 +892,7 @@ export const zBooleanPropertySchema = z.object({
  * String item schema for multi-select enum properties.
  */
 export const zStringMultiSelectItems = z.object({
-  enum: z.array(z.string()).min(1),
+  enum: limitIssues(z.array(z.string()).min(1)),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -903,7 +904,7 @@ export const zStringMultiSelectItems = z.object({
  */
 export const zTitledMultiSelectItems = forbidKeys(
   z.object({
-    anyOf: z.array(zEnumOption).min(1),
+    anyOf: limitIssues(z.array(zEnumOption).min(1)),
     _meta: defaultOnError(
       z.record(z.string(), z.unknown()).nullish(),
       () => undefined,
@@ -1012,8 +1013,8 @@ export const zElicitationPropertySchema = preserveCustomPayload(
 export const zElicitationSchema = z.object({
   type: zElicitationSchemaType,
   title: defaultOnError(z.string().nullish(), () => undefined),
-  properties: z.record(z.string(), zElicitationPropertySchema),
-  required: z.array(z.string()).nullish(),
+  properties: limitIssues(z.record(z.string(), zElicitationPropertySchema)),
+  required: limitIssues(z.array(z.string())).nullish(),
   description: defaultOnError(z.string().nullish(), () => undefined),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
@@ -1695,8 +1696,8 @@ export const zAuthMethodTerminal = z.object({
   methodId: zAuthMethodId,
   name: z.string(),
   description: defaultOnError(z.string().nullish(), () => undefined),
-  args: defaultOnNull(z.array(z.string()), () => []).optional(),
-  env: defaultOnNull(z.array(zEnvVariable), () => []).optional(),
+  args: defaultOnNull(limitIssues(z.array(z.string())), () => []).optional(),
+  env: defaultOnNull(limitIssues(z.array(zEnvVariable)), () => []).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -1865,7 +1866,7 @@ export const zProviderInfo = z.object({
  * @experimental
  */
 export const zListProvidersResponse = z.object({
-  providers: z.array(zProviderInfo),
+  providers: limitIssues(z.array(zProviderInfo)),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -2167,8 +2168,8 @@ export const zSessionConfigSelectGroup = z.object({
  * Possible values for a session configuration option.
  */
 export const zSessionConfigSelectOptions = z.union([
-  z.array(zSessionConfigSelectOption).min(1),
-  z.array(zSessionConfigSelectGroup).min(1),
+  limitIssues(z.array(zSessionConfigSelectOption).min(1)),
+  limitIssues(z.array(zSessionConfigSelectGroup).min(1)),
 ]);
 
 /**
@@ -2380,7 +2381,7 @@ export const zSessionInfo = z.object({
   sessionId: zSessionId,
   cwd: zAbsolutePath,
   additionalDirectories: defaultOnNull(
-    z.array(zAbsolutePath),
+    limitIssues(z.array(zAbsolutePath)),
     () => [],
   ).optional(),
   title: defaultOnError(z.string().nullish(), () => undefined),
@@ -2608,7 +2609,7 @@ export const zBackgroundWork = preserveCustomPayload(
  */
 export const zRunningStateUpdate = z.object({
   background: defaultOnError(
-    z.array(zBackgroundWork).nullish(),
+    limitIssues(z.array(zBackgroundWork)).nullish(),
     () => undefined,
   ),
   _meta: defaultOnError(
@@ -2653,7 +2654,7 @@ export const zErrorCode = z.union([
  */
 export const zUnsupportedProtocolVersionErrorData = z.object({
   requested: zProtocolVersion,
-  supported: z.array(zProtocolVersion),
+  supported: limitIssues(z.array(zProtocolVersion)),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -2785,7 +2786,7 @@ export const zIdleStateUpdate = defaultOnErrorOptionalStringTag(
       ]),
       z.object({
         background: defaultOnError(
-          z.array(zBackgroundWork).nullish(),
+          limitIssues(z.array(zBackgroundWork)).nullish(),
           () => undefined,
         ),
         _meta: defaultOnError(
@@ -2820,7 +2821,7 @@ export const zIdleStateUpdate = defaultOnErrorOptionalStringTag(
  */
 export const zRequiresActionStateUpdate = z.object({
   background: defaultOnError(
-    z.array(zBackgroundWork).nullish(),
+    limitIssues(z.array(zBackgroundWork)).nullish(),
     () => undefined,
   ),
   _meta: defaultOnError(
@@ -2845,7 +2846,7 @@ export const zRequiresActionStateUpdate = z.object({
  */
 export const zUnknownStateUpdate = z.object({
   background: defaultOnError(
-    z.array(zBackgroundWork).nullish(),
+    limitIssues(z.array(zBackgroundWork)).nullish(),
     () => undefined,
   ),
   _meta: defaultOnError(
@@ -3620,7 +3621,10 @@ export const zCumulativeUsage = z.object({
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
   ),
-  models: defaultOnError(z.array(zModelUsage).nullish(), () => undefined),
+  models: defaultOnError(
+    limitIssues(z.array(zModelUsage)).nullish(),
+    () => undefined,
+  ),
 });
 
 /**
@@ -3758,7 +3762,7 @@ export const zReplayComplete = z.object({
  * @experimental
  */
 export const zPromptSuggestion = z.object({
-  prompt: z.array(zContentBlock).min(1),
+  prompt: limitIssues(z.array(zContentBlock).min(1)),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -4179,7 +4183,7 @@ export const zSubagentUpdate = z.object({
   ),
   state: defaultOnError(zStateUpdate.nullish(), () => undefined),
   cwd: zAbsolutePath.nullish(),
-  additionalDirectories: z.array(zAbsolutePath).nullish(),
+  additionalDirectories: limitIssues(z.array(zAbsolutePath)).nullish(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -4886,7 +4890,7 @@ export const zSetProviderRequest = z.object({
   providerId: zProviderId,
   apiType: zLlmProtocol,
   baseUrl: z.url(),
-  headers: z.record(z.string(), z.string()).optional(),
+  headers: limitIssues(z.record(z.string(), z.string())).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -4984,7 +4988,10 @@ export const zHttpHeader = z.object({
 export const zMcpServerHttp = z.object({
   name: z.string(),
   url: z.url(),
-  headers: defaultOnNull(z.array(zHttpHeader), () => []).optional(),
+  headers: defaultOnNull(
+    limitIssues(z.array(zHttpHeader)),
+    () => [],
+  ).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -5018,8 +5025,8 @@ export const zMcpServerAcp = z.object({
 export const zMcpServerStdio = z.object({
   name: z.string(),
   command: zAbsolutePath,
-  args: defaultOnNull(z.array(z.string()), () => []).optional(),
-  env: defaultOnNull(z.array(zEnvVariable), () => []).optional(),
+  args: defaultOnNull(limitIssues(z.array(z.string())), () => []).optional(),
+  env: defaultOnNull(limitIssues(z.array(zEnvVariable)), () => []).optional(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -5089,7 +5096,7 @@ export const zSystemPromptMode = z.union([
  */
 export const zSystemPrompt = z.object({
   mode: zSystemPromptMode,
-  content: z.array(zContentBlock).min(1),
+  content: limitIssues(z.array(zContentBlock).min(1)),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
     () => undefined,
@@ -5153,13 +5160,16 @@ export const zInitialSessionConfigOption = preserveCustomPayload(
 export const zNewSessionRequest = z.object({
   cwd: zAbsolutePath,
   additionalDirectories: defaultOnNull(
-    z.array(zAbsolutePath),
+    limitIssues(z.array(zAbsolutePath)),
     () => [],
   ).optional(),
-  mcpServers: defaultOnNull(z.array(zMcpServer), () => []).optional(),
+  mcpServers: defaultOnNull(
+    limitIssues(z.array(zMcpServer)),
+    () => [],
+  ).optional(),
   systemPrompt: zSystemPrompt.nullish(),
   configOptions: defaultOnNull(
-    z.array(zInitialSessionConfigOption),
+    limitIssues(z.array(zInitialSessionConfigOption)),
     () => [],
   ).optional(),
   _meta: defaultOnError(
@@ -5238,13 +5248,16 @@ export const zForkSessionRequest = z.object({
   cursorId: zCursorId.nullish(),
   cwd: zAbsolutePath,
   additionalDirectories: defaultOnNull(
-    z.array(zAbsolutePath),
+    limitIssues(z.array(zAbsolutePath)),
     () => [],
   ).optional(),
-  mcpServers: defaultOnNull(z.array(zMcpServer), () => []).optional(),
+  mcpServers: defaultOnNull(
+    limitIssues(z.array(zMcpServer)),
+    () => [],
+  ).optional(),
   systemPrompt: zSystemPrompt.nullish(),
   configOptions: defaultOnNull(
-    z.array(zInitialSessionConfigOption),
+    limitIssues(z.array(zInitialSessionConfigOption)),
     () => [],
   ).optional(),
   _meta: defaultOnError(
@@ -5375,7 +5388,7 @@ export const zSessionStatusRequest = z.object({
 export const zSessionOptionsRequest = z.object({
   cwd: zAbsolutePath,
   additionalDirectories: defaultOnNull(
-    z.array(zAbsolutePath),
+    limitIssues(z.array(zAbsolutePath)),
     () => [],
   ).optional(),
   sessionId: zSessionId.nullish(),
@@ -5457,14 +5470,17 @@ export const zResumeSessionRequest = z.object({
   sessionId: zSessionId,
   cwd: zAbsolutePath,
   additionalDirectories: defaultOnNull(
-    z.array(zAbsolutePath),
+    limitIssues(z.array(zAbsolutePath)),
     () => [],
   ).optional(),
-  mcpServers: defaultOnNull(z.array(zMcpServer), () => []).optional(),
+  mcpServers: defaultOnNull(
+    limitIssues(z.array(zMcpServer)),
+    () => [],
+  ).optional(),
   replayFrom: zReplayFrom.nullish(),
   systemPrompt: zSystemPrompt.nullish(),
   configOptions: defaultOnNull(
-    z.array(zInitialSessionConfigOption),
+    limitIssues(z.array(zInitialSessionConfigOption)),
     () => [],
   ).optional(),
   _meta: defaultOnError(
@@ -5631,7 +5647,7 @@ export const zIdempotencyKey = z.string().min(1).max(255);
  */
 export const zPromptRequest = z.object({
   sessionId: zSessionId,
-  prompt: z.array(zContentBlock).min(1),
+  prompt: limitIssues(z.array(zContentBlock).min(1)),
   idempotencyKey: zIdempotencyKey.nullish(),
   _meta: defaultOnError(
     z.record(z.string(), z.unknown()).nullish(),
@@ -5750,7 +5766,9 @@ export const zElicitationContentValue = z.unknown();
  * The user accepted the elicitation and provided content.
  */
 export const zElicitationAcceptAction = z.object({
-  content: z.record(z.string(), zElicitationContentValue).nullish(),
+  content: limitIssues(
+    z.record(z.string(), zElicitationContentValue),
+  ).nullish(),
 });
 
 /**
