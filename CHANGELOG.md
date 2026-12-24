@@ -2,6 +2,18 @@
 
 Migration guide: [Stable and unstable protocol entrypoints](MIGRATION_STABLE_UNSTABLE.md).
 
+## [2.16.1](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.16.0...v2.16.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **v2:** reject unsafe numeric request IDs ([#415](https://github.com/agentclientprotocol/typescript-sdk/issues/415)) ([ba08a51](https://github.com/agentclientprotocol/typescript-sdk/commit/ba08a510762b3869b990194d2032a53d5e1868de))
+
+
+### Performance Improvements
+
+* stop parsing arrays and records after 20 issues ([#413](https://github.com/agentclientprotocol/typescript-sdk/issues/413)) ([51604f3](https://github.com/agentclientprotocol/typescript-sdk/commit/51604f3419da091cf15b9e138a563d67dca950cb))
+
 ## [2.16.0](https://github.com/agentclientprotocol/typescript-sdk/compare/v2.15.0...v2.16.0) (2026-12-22)
 
 
