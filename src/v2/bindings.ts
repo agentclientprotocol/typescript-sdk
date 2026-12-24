@@ -13,6 +13,7 @@ import {
   Connection,
   Handled,
   HandlerRegistration,
+  INVALID_V2_REQUEST_ID,
   isV2RequestId,
   RequestError,
   respondWithNullId,
@@ -25,7 +26,6 @@ import type {
   ConnectionContext,
   HandleResult,
   IncomingMessage,
-  JsonRpcId,
   JsonRpcHandler,
   MaybePromise,
   SendRequestOptions,
@@ -89,6 +89,14 @@ function assertV2MethodDirection(
     throw new TypeError(
       `ACP v2 ${kind} method '${method}' is not valid in this direction`,
     );
+  }
+}
+
+// Only cancellation and request-scoped elicitation take a caller-supplied ACP ID.
+function assertValidRequestIdParam(params: unknown): void {
+  const id = isPlainObject(params) ? params["requestId"] : undefined;
+  if (id !== undefined && !isV2RequestId(id)) {
+    throw RequestError.invalidParams(undefined, INVALID_V2_REQUEST_ID);
   }
 }
 
@@ -434,9 +442,8 @@ async function rejectIncoming(
 }
 
 /**
- * Rejects requests whose ID is `null` or a non-integer number, which ACP v2
- * does not allow. The error response uses `id: null` because the request ID
- * is unusable.
+ * Rejects an invalid request ID before dispatch. The error uses `id: null`
+ * because the original ID cannot identify the request reliably.
  */
 async function rejectInvalidRequestId(
   message: IncomingMessage,
@@ -446,10 +453,7 @@ async function rejectInvalidRequestId(
   }
   await respondWithNullId(
     message.responder,
-    RequestError.invalidRequest(
-      undefined,
-      "ACP v2 request IDs must be strings or integers",
-    ),
+    RequestError.invalidRequest(undefined, INVALID_V2_REQUEST_ID),
   );
   return Handled.yes();
 }
@@ -741,7 +745,7 @@ class AcpContext {
   /** @internal */
   constructor(
     private readonly cx: ConnectionContext,
-    private readonly currentRequestId?: JsonRpcId,
+    private readonly currentRequestId?: schema.RequestId,
   ) {}
 
   /**
@@ -757,12 +761,10 @@ class AcpContext {
   }
 
   /**
-   * JSON-RPC id of the request currently being handled.
-   *
-   * This is `undefined` for notification handlers and for contexts created
-   * outside an inbound request, such as `connect(...)` and `connectWith(...)`.
+   * The incoming request's ID, or `undefined` outside a request handler.
+   * Keep the original value and type when referring to this request.
    */
-  get requestId(): JsonRpcId | undefined {
+  get requestId(): schema.RequestId | undefined {
     return this.currentRequestId;
   }
 
@@ -783,11 +785,17 @@ class AcpContext {
     mapResponse?: (response: Resp) => Output,
     options?: SendRequestOptions,
   ): Promise<Output> {
+    if (method === schema.CLIENT_METHODS.elicitation_create) {
+      assertValidRequestIdParam(params);
+    }
     return this.cx.sendRequest(method, params, mapResponse, options);
   }
 
   /** @internal */
   protected sendNotification<N>(method: string, params?: N): Promise<void> {
+    if (method === schema.PROTOCOL_METHODS.cancel_request) {
+      assertValidRequestIdParam(params);
+    }
     return this.cx.sendNotification(method, params);
   }
 
@@ -806,12 +814,15 @@ class AcpContext {
  * @experimental
  */
 export class AgentContext extends AcpContext {
-  private constructor(cx: ConnectionContext, requestId?: JsonRpcId) {
+  private constructor(cx: ConnectionContext, requestId?: schema.RequestId) {
     super(cx, requestId);
   }
 
   /** @internal */
-  static create(cx: ConnectionContext, requestId?: JsonRpcId): AgentContext {
+  static create(
+    cx: ConnectionContext,
+    requestId?: schema.RequestId,
+  ): AgentContext {
     return new AgentContext(cx, requestId);
   }
 
@@ -907,7 +918,7 @@ export class AgentContext extends AcpContext {
 export class ClientContext extends AcpContext {
   private constructor(
     cx: ConnectionContext,
-    requestId?: JsonRpcId,
+    requestId?: schema.RequestId,
     private readonly closeOnInitializationFailure?: (error: unknown) => void,
   ) {
     super(cx, requestId);
@@ -916,7 +927,7 @@ export class ClientContext extends AcpContext {
   /** @internal */
   static create(
     cx: ConnectionContext,
-    requestId?: JsonRpcId,
+    requestId?: schema.RequestId,
     closeOnInitializationFailure?: (error: unknown) => void,
   ): ClientContext {
     return new ClientContext(cx, requestId, closeOnInitializationFailure);
@@ -2032,16 +2043,14 @@ export type AgentHandlerContext<Params> = {
  * Context passed to agent-side request handlers.
  */
 export type AgentRequestContext<Params> = AgentHandlerContext<Params> & {
-  /**
-   * JSON-RPC id of the request currently being handled.
-   */
-  requestId: JsonRpcId;
+  /** The incoming request's ID. The number `1` and the string `"1"` are distinct. */
+  requestId: schema.RequestId;
 };
 
 /**
  * Context passed to agent-side notification handlers.
  *
- * Notifications do not have JSON-RPC request ids.
+ * Notifications do not have request IDs.
  */
 export type AgentNotificationContext<Params> = AgentHandlerContext<Params>;
 
@@ -2070,16 +2079,14 @@ export type ClientHandlerContext<Params> = {
  * Context passed to client-side request handlers.
  */
 export type ClientRequestContext<Params> = ClientHandlerContext<Params> & {
-  /**
-   * JSON-RPC id of the request currently being handled.
-   */
-  requestId: JsonRpcId;
+  /** The incoming request's ID. The number `1` and the string `"1"` are distinct. */
+  requestId: schema.RequestId;
 };
 
 /**
  * Context passed to client-side notification handlers.
  *
- * Notifications do not have JSON-RPC request ids.
+ * Notifications do not have request IDs.
  */
 export type ClientNotificationContext<Params> = ClientHandlerContext<Params>;
 
@@ -3139,66 +3146,6 @@ export type ClientNotificationParamsByMethod = {
     : never;
 };
 
-function agentRequestContext<Params>(
-  params: Params,
-  client: AgentContext,
-  signal: AbortSignal,
-  requestId: JsonRpcId,
-  method: string,
-): AgentRequestContext<Params> {
-  return {
-    method,
-    params,
-    requestId,
-    signal,
-    client,
-  };
-}
-
-function agentNotificationContext<Params>(
-  params: Params,
-  client: AgentContext,
-  signal: AbortSignal,
-  method: string,
-): AgentNotificationContext<Params> {
-  return {
-    method,
-    params,
-    signal,
-    client,
-  };
-}
-
-function clientRequestContext<Params>(
-  params: Params,
-  agent: ClientContext,
-  signal: AbortSignal,
-  requestId: JsonRpcId,
-  method: string,
-): ClientRequestContext<Params> {
-  return {
-    method,
-    params,
-    requestId,
-    signal,
-    agent,
-  };
-}
-
-function clientNotificationContext<Params>(
-  params: Params,
-  agent: ClientContext,
-  signal: AbortSignal,
-  method: string,
-): ClientNotificationContext<Params> {
-  return {
-    method,
-    params,
-    signal,
-    agent,
-  };
-}
-
 type ActiveSessionUpdateQueue = Pick<ActiveSessionQueue, "enqueue">;
 
 class SessionUpdateRouter {
@@ -3572,14 +3519,17 @@ export class AgentApp {
     registerAppRequest(
       this.builder,
       spec,
-      (params, cx, signal, requestId, method) =>
-        agentRequestContext(
+      (params, cx, signal, id, method) => {
+        // The v2 initialization guard rejects null IDs before dispatch.
+        const requestId = id!;
+        return {
+          method,
           params,
-          AgentContext.create(cx, requestId),
           signal,
           requestId,
-          method,
-        ),
+          client: AgentContext.create(cx, requestId),
+        };
+      },
       handler,
       spec.serializeResponse,
       spec.method === schema.AGENT_METHODS.initialize
@@ -3603,13 +3553,12 @@ export class AgentApp {
     registerAppNotification(
       this.builder,
       spec,
-      (params, cx, signal, method) =>
-        agentNotificationContext(
-          params,
-          AgentContext.create(cx),
-          signal,
-          method,
-        ),
+      (params, cx, signal, method) => ({
+        method,
+        params,
+        signal,
+        client: AgentContext.create(cx),
+      }),
       handler,
     );
     return this;
@@ -3900,14 +3849,17 @@ export class ClientApp {
     registerAppRequest(
       this.builder,
       spec,
-      (params, cx, signal, requestId, method) =>
-        clientRequestContext(
+      (params, cx, signal, id, method) => {
+        // The v2 initialization guard rejects null IDs before dispatch.
+        const requestId = id!;
+        return {
+          method,
           params,
-          ClientContext.create(cx, requestId),
           signal,
           requestId,
-          method,
-        ),
+          agent: ClientContext.create(cx, requestId),
+        };
+      },
       handler,
       spec.serializeResponse,
     );
@@ -3921,13 +3873,12 @@ export class ClientApp {
     registerAppNotification(
       this.builder,
       spec,
-      (params, cx, signal, method) =>
-        clientNotificationContext(
-          params,
-          ClientContext.create(cx),
-          signal,
-          method,
-        ),
+      (params, cx, signal, method) => ({
+        method,
+        params,
+        signal,
+        agent: ClientContext.create(cx),
+      }),
       handler,
     );
     return this;

@@ -273,7 +273,7 @@ describe("v2 schema parsing matches the Rust schema crate", () => {
       });
     });
 
-    it("checks 64-bit integers like i64 / u64", () => {
+    it("validates 64-bit fields and preserves request ID types", () => {
       // TerminalExitStatus.exitCode: Option<i64> with DefaultOnError.
       expect(zod.zTerminalExitStatus.parse({ exitCode: -1 }).exitCode).toBe(-1);
       expect(
@@ -282,7 +282,9 @@ describe("v2 schema parsing matches the Rust schema crate", () => {
 
       // ResourceLink.size: Option<u64> with DefaultOnError.
       const link = { name: "file", uri: "file:///workspace/file.txt" };
-      expect(zod.zResourceLink.parse({ ...link, size: 12 }).size).toBe(12);
+      expect(zod.zResourceLink.parse({ ...link, size: 2 ** 60 }).size).toBe(
+        2 ** 60,
+      );
       expect(zod.zResourceLink.parse({ ...link, size: -1 }).size).toBe(
         undefined,
       );
@@ -290,9 +292,10 @@ describe("v2 schema parsing matches the Rust schema crate", () => {
         undefined,
       );
 
-      // RequestId: i64 or string, without a safe-integer bound.
-      expect(zod.zRequestId.parse(-3)).toBe(-3);
-      expect(zod.zRequestId.parse(2 ** 60)).toBe(2 ** 60);
+      expect(zod.zRequestId.parse(Number.MIN_SAFE_INTEGER)).toBe(
+        Number.MIN_SAFE_INTEGER,
+      );
+      expect(zod.zRequestId.parse("9007199254740993")).toBe("9007199254740993");
       expect(zod.zRequestId.safeParse(1.5).success).toBe(false);
     });
 
@@ -1594,12 +1597,15 @@ describe("experimental v2 app API", () => {
     ]);
   });
 
-  it("rejects null and non-integer request IDs", async () => {
-    let initializeCalls = 0;
-    const agentApp = agent().onRequest(methods.agent.initialize, () => {
-      initializeCalls += 1;
-      return { protocolVersion: PROTOCOL_VERSION, info: agentInfo };
-    });
+  it("accepts only strings and safe integers as request IDs", async () => {
+    const received: sdk.RequestId[] = [];
+    const agentApp = agent().onRequest(
+      methods.agent.initialize,
+      ({ requestId }) => {
+        received.push(requestId);
+        return { protocolVersion: PROTOCOL_VERSION, info: agentInfo };
+      },
+    );
     const [agentStream, peerStream] = memoryStreamPair();
     const connection = agentApp.connect(agentStream);
     const writer = peerStream.writable.getWriter();
@@ -1611,26 +1617,42 @@ describe("experimental v2 app API", () => {
     } as const;
 
     try {
-      for (const id of [null, 1.5]) {
+      for (const id of [null, 1.5, Number.MIN_SAFE_INTEGER - 1]) {
         await writer.write({ ...initialize, id });
         await expect(reader.read()).resolves.toMatchObject({
           done: false,
           value: { id: null, error: { code: -32600 } },
         });
       }
-      expect(initializeCalls).toBe(0);
+      const validIds = [Number.MAX_SAFE_INTEGER, "9007199254740993"];
+      for (const id of validIds) {
+        await writer.write({ ...initialize, id });
+        await expect(reader.read()).resolves.toMatchObject({
+          done: false,
+          value: { id, result: { protocolVersion: PROTOCOL_VERSION } },
+        });
+      }
+      for (const id of [null, Number.MAX_SAFE_INTEGER + 1]) {
+        await writer.write({ ...initialize, id, method: "_vendor/x" });
+        await expect(reader.read()).resolves.toMatchObject({
+          done: false,
+          value: { id: null, error: { code: -32600 } },
+        });
+      }
+      expect(received).toEqual(validIds);
 
-      await writer.write({ ...initialize, id: 1 });
-      await expect(reader.read()).resolves.toMatchObject({
-        done: false,
-        value: { id: 1, result: { protocolVersion: PROTOCOL_VERSION } },
-      });
-      await writer.write({ ...initialize, id: null, method: "_vendor/x" });
-      await expect(reader.read()).resolves.toMatchObject({
-        done: false,
-        value: { id: null, error: { code: -32600 } },
-      });
-      expect(initializeCalls).toBe(1);
+      const requestId = Number.MAX_SAFE_INTEGER + 1;
+      await expect(
+        connection.client.notify(methods.protocol.cancelRequest, { requestId }),
+      ).rejects.toMatchObject({ code: -32602 });
+      await expect(
+        connection.client.request(methods.client.elicitation.create, {
+          requestId,
+          mode: "form",
+          message: "Approve?",
+          requestedSchema: { type: "object", properties: {} },
+        }),
+      ).rejects.toMatchObject({ code: -32602 });
     } finally {
       writer.releaseLock();
       reader.releaseLock();

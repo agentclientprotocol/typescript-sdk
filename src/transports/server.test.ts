@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as v2 from "../v2/stable/acp.js";
 import {
   AgentContext,
   PROTOCOL_VERSION,
@@ -1220,6 +1221,41 @@ describe("AcpServer connection limits", () => {
     }
   });
 
+  it.each([1, 2 ** 53])(
+    "does not retain invalid v2 request IDs after initialize with ID %s",
+    async (id) => {
+      const info = { name: "test", version: "1" };
+      const server = new AcpServer({
+        agent: v2.agent().onRequest(v2.methods.agent.initialize, () => ({
+          protocolVersion: 2,
+          info,
+        })),
+      });
+
+      try {
+        const initial = await server.handleRequest(
+          jsonRequest({
+            ...initializeRequest,
+            id,
+            params: { protocolVersion: 2, info },
+          }),
+        );
+        const connectionId = initial.headers.get(HEADER_CONNECTION_ID) ?? "";
+        const connection = connectionState(server, connectionId);
+        await server.handleRequest(
+          jsonRequest(
+            promptRequestFor(2 ** 53, "s"),
+            sessionHeaders(connectionId, "s"),
+          ),
+        );
+        await until(() => connection.connectionStream.hasQueuedMessages);
+        expect(connection.clientRequestSessions.size).toBe(0);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
   it("does not track routes for messages the agent never answers", async () => {
     const error = vi
       .spyOn(console, "error")
@@ -1253,7 +1289,9 @@ describe("AcpServer connection limits", () => {
         expect(response.status).toBe(202);
       }
 
-      expect(connectionState(server, connectionId).pendingRoutes.size).toBe(0);
+      expect(
+        connectionState(server, connectionId).clientRequestSessions.size,
+      ).toBe(0);
     } finally {
       error.mockRestore();
       await server.close();

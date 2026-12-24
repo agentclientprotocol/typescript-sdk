@@ -466,7 +466,7 @@ describe("AgentProtocolRouter", () => {
     await close();
   });
 
-  it.each([null, 1.5])("rejects a %s request id on a v2 route", async (id) => {
+  it.each([null, 1.5, 2 ** 53])("rejects %s as a v2 request ID", async (id) => {
     const v1 = new MockAgentConnector();
     const v2 = new MockAgentConnector();
     const router = new AgentProtocolRouter().withV1(v1).withV2(v2);

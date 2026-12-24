@@ -9,7 +9,6 @@ import {
   HEADER_SESSION_ID,
   JSON_MIME_TYPE,
   isInitializeRequest,
-  messageIdKey,
   methodRequiresSessionHeader,
   sessionIdFromParams,
 } from "./protocol.js";
@@ -21,7 +20,6 @@ import {
   isResponseMessage,
   protocolErrorResponse,
 } from "../core/jsonrpc.js";
-import { AGENT_METHODS } from "../v1/schema/index.js";
 import { createSseBody } from "./server-sse.js";
 import { handleWebSocketConnection } from "./ws-server.js";
 import type {
@@ -31,17 +29,10 @@ import type {
 
 import type {
   AgentConnector,
-  ConnectionState,
   OutboundLease,
-  ResponseRoute,
   ConnectionLimits,
 } from "./connection.js";
-import type {
-  AnyMessage,
-  AnyNotification,
-  AnyRequest,
-  AnyResponse,
-} from "../core/jsonrpc.js";
+import type { AnyMessage, AnyRequest } from "../core/jsonrpc.js";
 
 export {
   DEFAULT_MAX_BUFFERED_BYTES,
@@ -252,16 +243,42 @@ export class AcpServer {
       return textResponse("Unknown Acp-Connection-Id", 404);
     }
 
-    const forwarded = await this.forwardConnectedMessage(
-      connection,
-      message,
-      req.headers,
-      req.signal,
-    );
-    if (!forwarded.ok) {
-      return textResponse(forwarded.message, forwarded.status);
+    const sessionId = req.headers.get(HEADER_SESSION_ID);
+    const response = isResponseMessage(message);
+    const expectedSessionId = response
+      ? connection.agentRequestSessions.get(message.id)
+      : sessionIdFromParams(message.params);
+
+    if (
+      !sessionId &&
+      (expectedSessionId !== undefined ||
+        (!response && methodRequiresSessionHeader(message.method)))
+    ) {
+      return textResponse("Missing Acp-Session-Id", 400);
+    }
+    if (expectedSessionId !== undefined && sessionId !== expectedSessionId) {
+      return textResponse("Mismatched Acp-Session-Id", 400);
     }
 
+    if (response) {
+      connection.agentRequestSessions.delete(message.id);
+    } else {
+      if (sessionId) connection.validateSessionId(sessionId);
+      // A request or malformed message needs room for a reply.
+      if (!isNotificationMessage(message)) {
+        connection.validateRequestId(body.value["id"]);
+        await connection
+          .waitForOutboundCapacity(req.signal)
+          .catch((error: unknown) => {
+            throw req.signal.aborted ? new RequestAbortedError() : error;
+          });
+      }
+      if (isRequestMessage(message)) {
+        connection.recordClientRequest(message, sessionId);
+      }
+    }
+
+    await connection.writeInbound(message);
     return emptyResponse(202);
   }
 
@@ -333,10 +350,7 @@ export class AcpServer {
       connection = this.registry.createConnection(
         agentOverride(options, this.agent),
       );
-      const initialResponsePromise = writeAndReceiveInitial(
-        connection,
-        message,
-      );
+      const initialResponsePromise = connection.exchangeInitial(message);
       initialResponsePromise.catch(() => undefined);
 
       const initialResponse = await raceAbort(initialResponsePromise, signal);
@@ -375,24 +389,6 @@ export class AcpServer {
         500,
       );
     }
-  }
-
-  private async forwardConnectedMessage(
-    connection: ConnectionState,
-    message: AnyMessage,
-    headers: Headers,
-    signal: AbortSignal,
-  ): Promise<ForwardResult> {
-    if (isResponseMessage(message)) {
-      return await forwardClientResponse(connection, message, headers);
-    }
-
-    return await forwardClientMethodMessage(
-      connection,
-      message,
-      headers,
-      signal,
-    );
   }
 }
 
@@ -443,16 +439,6 @@ function assertCurrentAgentOptions(options: AgentOptions): void {
   }
 }
 
-type ForwardResult =
-  | {
-      ok: true;
-    }
-  | {
-      ok: false;
-      status: number;
-      message: string;
-    };
-
 type JsonResult =
   | {
       ok: true;
@@ -461,19 +447,6 @@ type JsonResult =
   | {
       ok: false;
     };
-
-type RouteResult =
-  | {
-      ok: true;
-      value: ResponseRoute;
-    }
-  | {
-      ok: false;
-      status: number;
-      message: string;
-    };
-
-type ClientMethodMessage = AnyRequest | AnyNotification;
 
 class RequestAbortedError extends Error {
   constructor() {
@@ -493,21 +466,6 @@ async function readJson(req: Request): Promise<JsonResult> {
       ok: false,
     };
   }
-}
-
-async function writeInbound(
-  connection: ConnectionState,
-  message: AnyMessage,
-): Promise<void> {
-  await connection.writeInbound(message);
-}
-
-async function writeAndReceiveInitial(
-  connection: ConnectionState,
-  message: AnyRequest,
-): Promise<AnyResponse> {
-  await writeInbound(connection, message);
-  return await connection.recvInitial(message.id);
 }
 
 async function raceAbort<T>(
@@ -535,137 +493,6 @@ async function raceAbort<T>(
   } finally {
     removeAbortListener();
   }
-}
-
-async function forwardClientMethodMessage(
-  connection: ConnectionState,
-  message: ClientMethodMessage,
-  headers: Headers,
-  signal: AbortSignal,
-): Promise<ForwardResult> {
-  const route = determineRoute(message, headers);
-
-  if (!route.ok) {
-    return route;
-  }
-
-  if (route.value !== "connection") {
-    connection.validateSessionId(route.value.session);
-  }
-
-  // Anything but a notification makes the agent reply, so wait until the
-  // client has read enough of its output to make room.
-  if (!isNotificationMessage(message)) {
-    connection.validateRequestId((message as { id?: unknown }).id);
-    await connection.waitForOutboundCapacity(signal).catch((error: unknown) => {
-      throw signal.aborted ? new RequestAbortedError() : error;
-    });
-  }
-
-  // Only a valid request is answered with its own ID, which is what removes
-  // its route; the agent answers anything else without one, or not at all.
-  const key = isRequestMessage(message) ? messageIdKey(message.id) : undefined;
-
-  if (key) {
-    connection.pendingRoutes.set(
-      key,
-      pendingResponseRoute(message, route.value),
-    );
-  }
-
-  await writeInbound(connection, message);
-  return { ok: true };
-}
-
-async function forwardClientResponse(
-  connection: ConnectionState,
-  message: AnyResponse,
-  headers: Headers,
-): Promise<ForwardResult> {
-  const key = messageIdKey(message.id);
-  const route = key ? connection.clientResponseRoutes.get(key) : undefined;
-  const headerSessionId = headers.get(HEADER_SESSION_ID);
-
-  if (route && route !== "connection" && !headerSessionId) {
-    return {
-      ok: false,
-      status: 400,
-      message: "Missing Acp-Session-Id",
-    };
-  }
-
-  if (route && route !== "connection" && headerSessionId !== route.session) {
-    return {
-      ok: false,
-      status: 400,
-      message: "Mismatched Acp-Session-Id",
-    };
-  }
-
-  if (key) {
-    connection.clientResponseRoutes.delete(key);
-  }
-
-  await writeInbound(connection, message);
-  return { ok: true };
-}
-
-function pendingResponseRoute(
-  message: ClientMethodMessage,
-  route: ResponseRoute,
-): ResponseRoute {
-  return message.method === AGENT_METHODS.session_load ? "connection" : route;
-}
-
-function determineRoute(
-  message: ClientMethodMessage,
-  headers: Headers,
-): RouteResult {
-  const headerSessionId = headers.get(HEADER_SESSION_ID);
-  const paramsSessionId = sessionIdFromParams(message.params);
-
-  if (
-    (methodRequiresSessionHeader(message.method) ||
-      paramsSessionId !== undefined) &&
-    !headerSessionId
-  ) {
-    return {
-      ok: false,
-      status: 400,
-      message: "Missing Acp-Session-Id",
-    };
-  }
-
-  if (
-    headerSessionId !== null &&
-    paramsSessionId !== undefined &&
-    headerSessionId !== paramsSessionId
-  ) {
-    return {
-      ok: false,
-      status: 400,
-      message: "Mismatched Acp-Session-Id",
-    };
-  }
-
-  if (headerSessionId) {
-    return {
-      ok: true,
-      value: { session: headerSessionId },
-    };
-  }
-
-  if (paramsSessionId) {
-    return {
-      ok: true,
-      value: { session: paramsSessionId },
-    };
-  }
-
-  return {
-    ok: true,
-    value: "connection",
-  };
 }
 
 function isJsonContentType(contentType: string | null): boolean {

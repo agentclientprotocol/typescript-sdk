@@ -978,7 +978,7 @@ describe("AcpServer prepared WebSocket upgrades", () => {
         throw new Error("Expected permission request ID");
       }
 
-      expect(connection.clientResponseRoutes.size).toBe(1);
+      expect(connection.agentRequestSessions.size).toBe(1);
 
       socket.receive(
         JSON.stringify({
@@ -1006,7 +1006,7 @@ describe("AcpServer prepared WebSocket upgrades", () => {
           },
         },
       });
-      expect(connection.clientResponseRoutes.size).toBe(0);
+      expect(connection.agentRequestSessions.size).toBe(0);
     } finally {
       socket.close();
       await registry.closeAll();
