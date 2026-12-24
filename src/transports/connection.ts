@@ -1,11 +1,21 @@
-import { isResponseMessage, nextTask } from "../core/jsonrpc.js";
 import {
-  messageIdKey,
+  isRecord,
+  isResponseMessage,
+  isV2RequestId,
+  nextTask,
+} from "../core/jsonrpc.js";
+import { AGENT_METHODS } from "../v1/schema/index.js";
+import {
   sessionIdFromMessageParams,
   sessionIdFromResponseResult,
 } from "./protocol.js";
 
-import type { AnyMessage, AnyResponse, JsonRpcId } from "../core/jsonrpc.js";
+import type {
+  AnyMessage,
+  AnyRequest,
+  AnyResponse,
+  JsonRpcId,
+} from "../core/jsonrpc.js";
 import type { Stream } from "../core/stream.js";
 
 /** Default for {@link ConnectionLimits.maxBufferedBytes}: 64 MiB. */
@@ -129,8 +139,6 @@ export interface AgentConnector {
     options?: AgentConnectOptions,
   ): AgentConnectionLifecycle | unknown;
 }
-
-export type ResponseRoute = "connection" | { readonly session: string };
 
 export interface OutboundLease<Message = AnyMessage> {
   /**
@@ -300,8 +308,10 @@ export class ConnectionState {
   readonly allOutbound: OutboundMailbox<AnyMessage>;
   /** Session-level HTTP streams, queuing each message as JSON text. */
   readonly sessionStreams = new Map<string, OutboundMailbox<string>>();
-  readonly pendingRoutes = new Map<string, ResponseRoute>();
-  readonly clientResponseRoutes = new Map<string, ResponseRoute>();
+  // Only session-scoped replies need a route. Separate maps let both peers
+  // use the same ID, and Map keeps numeric and string IDs distinct.
+  readonly clientRequestSessions = new Map<JsonRpcId, string>();
+  readonly agentRequestSessions = new Map<JsonRpcId, string>();
   readonly closed: Promise<void>;
 
   private readonly agentConnection: AgentConnectionLifecycle | unknown;
@@ -320,6 +330,8 @@ export class ConnectionState {
   private bufferedSessionStreams = 0;
   /** Called when a client takes output, or the connection stops routing. */
   private readonly progressWaiters = new Set<() => void>();
+  private initializedWithV1 = false;
+  private pendingInitializeId?: JsonRpcId;
   private hasStartedRouter = false;
   private hasAgentOutputEnded = false;
   private hasFinishedRouting = false;
@@ -386,7 +398,20 @@ export class ConnectionState {
     this.observeAgentConnection();
   }
 
-  async recvInitial(requestId: JsonRpcId): Promise<AnyResponse> {
+  /** Send a request before the router starts and read its response directly. */
+  async exchangeInitial(request: AnyRequest): Promise<AnyResponse> {
+    // Read while writing. An agent can wait for us to read an error
+    // before it accepts the next request.
+    const [response] = await Promise.all([
+      this.readInitialResponse(request.id),
+      this.writeInbound(request),
+    ]);
+    return response;
+  }
+
+  private async readInitialResponse(
+    requestId: JsonRpcId,
+  ): Promise<AnyResponse> {
     const reader = this.outboundRx.getReader();
     this.initialReader = reader;
 
@@ -405,13 +430,38 @@ export class ConnectionState {
         throw new Error("Expected initialize response from agent");
       }
 
+      this.observeInitialize(result.value);
       return result.value;
     } finally {
-      if (this.initialReader === reader) {
-        this.initialReader = undefined;
-      }
-
+      this.initialReader = undefined;
       reader.releaseLock();
+    }
+  }
+
+  /** Record where to send the response to a client's HTTP request. */
+  recordClientRequest(request: AnyRequest, sessionId: string | null): void {
+    // A repeat can change the version. Only one initialize can be pending.
+    if (request.method === AGENT_METHODS.initialize) {
+      if (this.pendingInitializeId === undefined) {
+        this.pendingInitializeId = request.id;
+      }
+      return;
+    }
+
+    // The session/load response goes to the connection stream.
+    if (!sessionId || request.method === AGENT_METHODS.session_load) return;
+
+    // An error with id: null cannot clear a route stored under an unsafe
+    // integer. Only track those IDs once the agent has selected v1.
+    const v1 = this.initializedWithV1 && this.pendingInitializeId === undefined;
+    if (v1 || isV2RequestId(request.id)) {
+      this.clientRequestSessions.set(request.id, sessionId);
+    }
+  }
+
+  private observeInitialize(response: AnyResponse): void {
+    if ("result" in response && isRecord(response.result)) {
+      this.initializedWithV1 = response.result["protocolVersion"] === 1;
     }
   }
 
@@ -555,8 +605,8 @@ export class ConnectionState {
 
       this.sessionStreams.clear();
       this.bufferedSessionStreams = 0;
-      this.pendingRoutes.clear();
-      this.clientResponseRoutes.clear();
+      this.clientRequestSessions.clear();
+      this.agentRequestSessions.clear();
 
       await Promise.allSettled([
         this.closeInbound(error),
@@ -757,41 +807,41 @@ export class ConnectionState {
   }
 
   private routeOutbound(message: AnyMessage): void {
-    this.routeOutboundMessage(message);
-    this.allOutbound.push(message);
-  }
+    const response = isResponseMessage(message);
+    let sessionId: string | undefined;
+    if (response) {
+      if (
+        this.pendingInitializeId !== undefined &&
+        isMatchingResponse(message, this.pendingInitializeId)
+      ) {
+        this.pendingInitializeId = undefined;
+        this.observeInitialize(message);
+      }
 
-  private routeOutboundMessage(message: AnyMessage): void {
-    if (isResponseMessage(message)) {
-      this.routeOutboundResponse(message);
-      return;
+      // Check newly assigned session IDs before handing them to the client.
+      const newSessionId = sessionIdFromResponseResult(message);
+      if (newSessionId) this.validateSessionId(newSessionId);
+
+      sessionId = this.clientRequestSessions.get(message.id);
+      this.clientRequestSessions.delete(message.id);
+    } else {
+      sessionId = sessionIdFromMessageParams(message);
+      if (sessionId && "id" in message) {
+        this.agentRequestSessions.set(message.id, sessionId);
+      }
     }
 
-    this.routeOutboundRequestOrNotification(message);
-  }
-
-  private routeOutboundResponse(message: AnyResponse): void {
-    const key = messageIdKey(message.id);
-    const route = key ? this.pendingRoutes.get(key) : undefined;
-    const sessionId = sessionIdFromResponseResult(message);
-
-    if (sessionId) {
-      // Never hand out a session ID this connection would refuse to route.
-      this.validateSessionId(sessionId);
+    const stream = sessionId
+      ? this.ensureSession(sessionId)
+      : this.connectionStream;
+    if (this.transport === "http") {
+      stream.push(JSON.stringify(message));
+    } else {
+      this.allOutbound.push(message);
     }
 
-    if (key) {
-      this.pendingRoutes.delete(key);
-    }
-
-    this.pushToRoute(route ?? "connection", message);
-
-    // Connect handlers wait until `initialize` succeeds. Until then the agent
-    // rejects every other request, so after a failed `initialize`, the first
-    // result belongs to a repeated one.
-    if (!("error" in message)) {
-      this.startConnectHandlers();
-    }
+    // After a failed initialize, the first success belongs to a retry.
+    if (response && "result" in message) this.startConnectHandlers();
   }
 
   private createSessionStream(sessionId: string): OutboundMailbox<string> {
@@ -854,53 +904,6 @@ export class ConnectionState {
       throw new ConnectionLimitError(
         `${label} exceeds maxIdLength (${this.limits.maxIdLength})`,
       );
-    }
-  }
-
-  private routeOutboundRequestOrNotification(message: AnyMessage): void {
-    const sessionId = sessionIdFromMessageParams(message);
-    if (sessionId) {
-      const stream = this.ensureSession(sessionId);
-      this.trackClientResponseRoute(message, { session: sessionId });
-      this.deliver(stream, message);
-      return;
-    }
-
-    this.trackClientResponseRoute(message, "connection");
-    this.deliver(this.connectionStream, message);
-  }
-
-  private trackClientResponseRoute(
-    message: AnyMessage,
-    route: ResponseRoute,
-  ): void {
-    if (!("id" in message) || !("method" in message)) {
-      return;
-    }
-
-    const key = messageIdKey(message.id);
-    if (key) {
-      this.clientResponseRoutes.set(key, route);
-    }
-  }
-
-  private pushToRoute(route: ResponseRoute, message: AnyMessage): void {
-    if (route === "connection") {
-      this.deliver(this.connectionStream, message);
-      return;
-    }
-
-    this.deliver(this.ensureSession(route.session), message);
-  }
-
-  /**
-   * Queues a message on an HTTP stream as JSON text, which is all a stream
-   * delivers and all `maxBufferedBytes` needs to count. WebSocket
-   * connections deliver through `allOutbound` instead.
-   */
-  private deliver(stream: OutboundMailbox<string>, message: AnyMessage): void {
-    if (this.transport === "http") {
-      stream.push(JSON.stringify(message));
     }
   }
 }
@@ -1197,6 +1200,8 @@ function isMatchingResponse(
   id: JsonRpcId,
 ): msg is AnyResponse {
   return (
-    "id" in msg && !("method" in msg) && (msg.id === id || msg.id === null)
+    "id" in msg &&
+    !("method" in msg) &&
+    (msg.id === id || (msg.id === null && !isV2RequestId(id)))
   );
 }

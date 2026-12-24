@@ -1,4 +1,5 @@
 import {
+  INVALID_V2_REQUEST_ID,
   RequestError,
   isNotificationMessage,
   isRequestMessage,
@@ -77,8 +78,11 @@ const UNKNOWN_IMPLEMENTATION: V2Implementation = {
  * are dropped instead of rejected. A missing or malformed v2 `info` becomes
  * `{ name: "unknown", version: "unknown" }`, and is left out when downgrading
  * to v1, where `clientInfo` is optional. When the client requested exactly
- * the selected version, the params are validated strictly. On v2,
- * `initialize` must have a string or integer ID.
+ * the selected version, the params are validated strictly.
+ *
+ * When the router selects v2, the `initialize` ID must be a string or a
+ * safe integer. The router returns `-32600` with `id: null` for an invalid
+ * ID before starting the agent.
  *
  * The client may also repeat `initialize`, waiting for each response, until
  * it sends some other request after an `initialize` succeeds. The router
@@ -218,10 +222,7 @@ export class AgentProtocolRouter implements AgentConnector {
       return {
         reject: {
           id: null,
-          error: RequestError.invalidRequest(
-            undefined,
-            "ACP v2 request IDs must be strings or integers",
-          ),
+          error: RequestError.invalidRequest(undefined, INVALID_V2_REQUEST_ID),
         },
       };
     }

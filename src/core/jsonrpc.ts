@@ -694,14 +694,18 @@ export class RequestResponder<Resp = unknown> {
 const nullIdResponders = new WeakSet<RequestResponder<unknown>>();
 
 /**
- * Returns whether a request ID is valid under ACP v2, which forbids `null`
- * and non-integer numeric IDs.
+ * Checks whether a v2 request can use this ID. Outside the safe integer
+ * range, `JSON.parse` can read two different IDs as the same number.
  *
  * @internal
  */
 export function isV2RequestId(value: unknown): value is string | number {
-  return typeof value === "string" || Number.isInteger(value);
+  return typeof value === "string" || Number.isSafeInteger(value);
 }
+
+/** @internal */
+export const INVALID_V2_REQUEST_ID =
+  "ACP v2 request IDs must be strings or safe integers";
 
 /**
  * Rejects an incoming request whose ID cannot be used, answering with

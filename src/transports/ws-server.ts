@@ -6,8 +6,7 @@ import {
   isResponseShapedMessage,
   protocolErrorResponse,
 } from "../core/jsonrpc.js";
-import { messageIdKey, sessionIdFromParams } from "./protocol.js";
-import { AGENT_METHODS } from "../v1/schema/index.js";
+import { sessionIdFromParams } from "./protocol.js";
 import { onWebSocket, webSocketMessageToString } from "./ws-utils.js";
 import {
   ConnectionClosedError,
@@ -20,13 +19,8 @@ import type {
   ConnectionRegistry,
   ConnectionState,
   OutboundLease,
-  ResponseRoute,
 } from "./connection.js";
-import type {
-  AnyMessage,
-  AnyNotification,
-  AnyRequest,
-} from "../core/jsonrpc.js";
+import type { AnyMessage, AnyRequest } from "../core/jsonrpc.js";
 import type { WebSocketLike } from "./ws-utils.js";
 
 /** WebSocket shape accepted by prepared ACP WebSocket upgrades. */
@@ -41,15 +35,6 @@ const SOCKET_POLL_MAX_MS = 1000;
 // queue it, about 350 bytes in V8, so each one counts this much more toward
 // `maxBufferedBytes`. Otherwise small or empty frames would barely count.
 const WAITING_FRAME_OVERHEAD = 1024;
-
-type ForwardResult =
-  | {
-      ok: true;
-    }
-  | {
-      ok: false;
-      message: string;
-    };
 
 export interface WebSocketConnectionOptions {
   readonly registry: ConnectionRegistry;
@@ -75,7 +60,6 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
   private connection: ConnectionState | undefined;
   private preparedConnection: ConnectionState | undefined;
   private outboundLease: OutboundLease<AnyMessage> | undefined;
-  private inboundWriteChain: Promise<void> = Promise.resolve();
   private messageChain: Promise<void> = Promise.resolve();
   /**
    * Size of the frames waiting in `messageChain` behind the one being
@@ -225,10 +209,24 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
       return;
     }
 
-    const forwarded = await this.forwardMessage(message);
-    if (!forwarded.ok) {
-      console.warn("Ignoring ACP WebSocket message:", forwarded.message);
+    // All replies share the socket. Only the HTTP transport needs a
+    // session route for a request from the client.
+    const connection = this.connection;
+    if (isResponseShapedMessage(value)) {
+      if ("id" in message) connection.agentRequestSessions.delete(message.id);
+    } else {
+      const notification = isNotificationMessage(message);
+      if (notification || isRequestMessage(message)) {
+        const sessionId = sessionIdFromParams(message.params);
+        if (sessionId) connection.validateSessionId(sessionId);
+        if ("id" in message) connection.validateRequestId(message.id);
+      }
+      if (!notification) {
+        await connection.waitForOutboundCapacity();
+        await this.waitForSocketCapacity();
+      }
     }
+    await connection.writeInbound(message);
   }
 
   /**
@@ -243,12 +241,7 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
     this.preparedConnection = connection;
 
     try {
-      // Read while writing. After rejecting a request, an agent can wait for
-      // its response to be read before it reads the next message.
-      const [initialResponse] = await Promise.all([
-        connection.recvInitial(message.id),
-        writeInbound(connection, message),
-      ]);
+      const initialResponse = await connection.exchangeInitial(message);
 
       if (this.isClosed) {
         this.options.registry.discard(connection.connectionId);
@@ -288,36 +281,6 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
     }
   }
 
-  private async forwardMessage(message: AnyMessage): Promise<ForwardResult> {
-    const connection = this.connection;
-
-    if (!connection) {
-      return {
-        ok: false,
-        message: "ACP WebSocket connection is not initialized",
-      };
-    }
-
-    this.trackInboundRoutes(message as AnyMessage);
-    return await this.forwardToAgent(connection, message);
-  }
-
-  private async forwardToAgent(
-    connection: ConnectionState,
-    message: AnyMessage,
-  ): Promise<ForwardResult> {
-    // A reply adds output, so first wait until the client has read enough to
-    // make room: a client that is not reading cannot make the agent produce
-    // more.
-    if (needsReply(message)) {
-      await connection.waitForOutboundCapacity();
-      await this.waitForSocketCapacity();
-    }
-
-    await this.writeInbound(message);
-    return { ok: true };
-  }
-
   /**
    * Resolves once the socket holds less than `maxBufferedBytes` that it has
    * not sent, or the session closes. A client that reads none of it for
@@ -346,67 +309,6 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
         stalledMs = 0;
       }
     }
-  }
-
-  private trackInboundRoutes(message: unknown): void {
-    const connection = this.connection;
-
-    if (!connection) {
-      return;
-    }
-
-    if (isRequestMessage(message)) {
-      const route = determineWebSocketRoute(message);
-
-      if (route !== "connection") {
-        connection.validateSessionId(route.session);
-      }
-      connection.validateRequestId(message.id);
-
-      const key = messageIdKey(message.id);
-      if (key) {
-        connection.pendingRoutes.set(
-          key,
-          message.method === AGENT_METHODS.session_load ? "connection" : route,
-        );
-      }
-      return;
-    }
-
-    if (isNotificationMessage(message)) {
-      const route = determineWebSocketRoute(message);
-      if (route !== "connection") {
-        connection.validateSessionId(route.session);
-      }
-      return;
-    }
-
-    if (isResponseShapedMessage(message)) {
-      const id = message["id"];
-      const key =
-        id === null ||
-        typeof id === "string" ||
-        (typeof id === "number" && Number.isFinite(id))
-          ? messageIdKey(id)
-          : undefined;
-      if (key) {
-        connection.clientResponseRoutes.delete(key);
-      }
-    }
-  }
-
-  private async writeInbound(message: AnyMessage): Promise<void> {
-    const connection = this.connection;
-
-    if (!connection) {
-      throw new Error("ACP WebSocket connection is not initialized");
-    }
-
-    const write = this.inboundWriteChain.then(() =>
-      writeInbound(connection, message),
-    );
-    this.inboundWriteChain = write.catch(() => undefined);
-    await write;
   }
 
   private startOutboundPump(connection: ConnectionState): void {
@@ -554,30 +456,4 @@ class WebSocketServerSession implements WebSocketServerSessionHandle {
       this.resolveClosed();
     }
   }
-}
-
-async function writeInbound(
-  connection: ConnectionState,
-  message: AnyMessage,
-): Promise<void> {
-  await connection.writeInbound(message);
-}
-
-function determineWebSocketRoute(
-  message: AnyRequest | AnyNotification,
-): ResponseRoute {
-  const sessionId = sessionIdFromParams(message.params);
-
-  if (sessionId) {
-    return {
-      session: sessionId,
-    };
-  }
-
-  return "connection";
-}
-
-/** Whether the agent replies to a message, so forwarding it adds output. */
-function needsReply(message: unknown): boolean {
-  return !isNotificationMessage(message) && !isResponseShapedMessage(message);
 }

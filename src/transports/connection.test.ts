@@ -4,9 +4,7 @@ import {
   ConnectionRegistry,
   OutboundMailbox,
   type OutboundLease,
-  type ResponseRoute,
 } from "./connection.js";
-import { messageIdKey } from "./protocol.js";
 import { createTestAgentApp } from "../test-support/test-agent.js";
 
 import type { InitializeResponse } from "../v1/stable/acp.js";
@@ -78,9 +76,7 @@ describe("ConnectionRegistry", () => {
     const registry = new ConnectionRegistry();
     const connection = registry.createConnection(createTestAgentApp());
 
-    await writeInbound(connection.inboundTx, initializeRequest);
-
-    const response = await connection.recvInitial(initializeRequest.id);
+    const response = await connection.exchangeInitial(initializeRequest);
 
     expect(response).toMatchObject({
       jsonrpc: "2.0",
@@ -97,21 +93,26 @@ describe("ConnectionRegistry", () => {
   });
 
   it("cancels a pending initialize reader during shutdown", async () => {
+    const started = createDeferred<void>();
     const initialize = createDeferred<InitializeResponse>();
     const registry = new ConnectionRegistry();
     const connection = registry.createConnection(
-      createTestAgentApp({ initialize: () => initialize.promise }),
+      createTestAgentApp({
+        initialize: () => {
+          started.resolve();
+          return initialize.promise;
+        },
+      }),
     );
 
-    await writeInbound(connection.inboundTx, initializeRequest);
-    const initialResponse = connection.recvInitial(initializeRequest.id);
-    initialResponse.catch(() => undefined);
-
-    await connection.shutdown();
-
-    await expect(withTimeout(initialResponse)).rejects.toThrow(
+    const initialResponse = connection.exchangeInitial(initializeRequest);
+    const rejected = expect(withTimeout(initialResponse)).rejects.toThrow(
       "Expected initialize response from agent",
     );
+    await started.promise;
+
+    await connection.shutdown();
+    await rejected;
 
     await registry.closeAll();
   });
@@ -351,36 +352,7 @@ describe("ConnectionRegistry", () => {
     expect(closeResolved).toBe(true);
   });
 
-  it("routes pending responses to the connection mailbox", async () => {
-    const registry = new ConnectionRegistry();
-    const connection = registry.createConnection(createTestAgentApp());
-
-    await initializeConnection(connection);
-
-    const connectionLease = connection.connectionStream.tryAcquire();
-    expect(connectionLease).toBeDefined();
-    const key = messageIdKey(sessionNewRequest.id);
-
-    expect(key).toBe("number:2");
-    connection.pendingRoutes.set(key ?? "", "connection");
-
-    await writeInbound(connection.inboundTx, sessionNewRequest);
-
-    const connectionMessage = await readJsonLease(connectionLease);
-
-    expect(connectionMessage).toMatchObject({
-      jsonrpc: "2.0",
-      id: sessionNewRequest.id,
-      result: {
-        sessionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      },
-    });
-    expect(connection.pendingRoutes.has(key ?? "")).toBe(false);
-
-    await registry.closeAll();
-  });
-
-  it("falls back to the connection stream for responses without a pending route", async () => {
+  it("routes session/new responses to the connection stream", async () => {
     const registry = new ConnectionRegistry();
     const connection = registry.createConnection(createTestAgentApp());
 
@@ -389,7 +361,7 @@ describe("ConnectionRegistry", () => {
     const lease = connection.connectionStream.tryAcquire();
     expect(lease).toBeDefined();
 
-    await writeInbound(connection.inboundTx, sessionNewRequest);
+    await connection.writeInbound(sessionNewRequest);
 
     expect(await readJsonLease(lease)).toMatchObject({
       jsonrpc: "2.0",
@@ -431,12 +403,9 @@ describe("ConnectionRegistry", () => {
     const connectionLease = connection.connectionStream.tryAcquire();
     expect(sessionLease).toBeDefined();
     expect(connectionLease).toBeDefined();
-    const key = messageIdKey(promptRequest.id);
+    connection.recordClientRequest(promptRequest, sessionId);
 
-    expect(key).toBe("number:3");
-    connection.pendingRoutes.set(key ?? "", { session: sessionId });
-
-    await writeInbound(connection.inboundTx, promptRequest);
+    await connection.writeInbound(promptRequest);
 
     expect(await readJsonLease(sessionLease)).toMatchObject({
       jsonrpc: "2.0",
@@ -458,7 +427,7 @@ describe("ConnectionRegistry", () => {
         stopReason: "end_turn",
       },
     });
-    expect(connection.pendingRoutes.has(key ?? "")).toBe(false);
+    expect(connection.clientRequestSessions.size).toBe(0);
     expect(await readLeaseOrUndefined(connectionLease)).toBeUndefined();
 
     await registry.closeAll();
@@ -568,22 +537,8 @@ describe("OutboundMailbox", () => {
 type TestConnection = ReturnType<ConnectionRegistry["createConnection"]>;
 
 async function initializeConnection(connection: TestConnection): Promise<void> {
-  await writeInbound(connection.inboundTx, initializeRequest);
-  await connection.recvInitial(initializeRequest.id);
+  await connection.exchangeInitial(initializeRequest);
   connection.startRouter();
-}
-
-async function writeInbound(
-  stream: WritableStream<AnyMessage>,
-  message: AnyMessage,
-): Promise<void> {
-  const writer = stream.getWriter();
-
-  try {
-    await writer.write(message);
-  } finally {
-    writer.releaseLock();
-  }
 }
 
 async function readLease<Message>(
@@ -668,6 +623,3 @@ async function flushMicrotasks(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
 }
-
-const routeShapeCheck = "connection" satisfies ResponseRoute;
-void routeShapeCheck;

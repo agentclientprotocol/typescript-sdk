@@ -11,6 +11,14 @@
  * `@agentclientprotocol/sdk/experimental/v2/unstable`.
  * Both entrypoints remain experimental.
  *
+ * Use strings for IDs outside JavaScript's safe integer range. Keep the
+ * original ID when cancelling a request or linking an elicitation to it.
+ * The number `1` and the string `"1"` identify different requests.
+ *
+ * The SDK answers an invalid request ID with `-32600` and `id: null`.
+ * If you pass an unsafe integer as `requestId` to `$/cancel_request` or
+ * `elicitation/create`, the SDK rejects the call locally with `-32602`.
+ *
  * Session state updates are aggregate snapshots, not per-prompt completions.
  * Apply repeated snapshots idempotently; a repeated idle stop reason is not a
  * new completion, cancellation, or usage report. Every successful
