@@ -1242,29 +1242,24 @@ function applyCancelCapability<Id>(
  */
 export type ActiveSessionPromptOptions = SendRequestOptions & {
   /**
-   * Identifies this submission. It is sent as `idempotencyKey` on
-   * `session/prompt`.
+   * Identifies one `session/prompt` submission within this session.
    *
-   * Create one key when the user submits the input, for example with
-   * `crypto.randomUUID()`, and store it with the pending input. Send the same
-   * key on every attempt for that submission. While the agent recognizes the
-   * key, a retry inserts no second user message and is answered with the
-   * `messageId` of the message already inserted. An error response leaves the
-   * key unused.
+   * Generate a key once, for example with `crypto.randomUUID()`. Store it
+   * with the prompt and reuse it only for retries of that prompt. Use a new
+   * key when the user submits the same text again. Keys are case-sensitive
+   * strings of 1 to 255 characters. Keep sensitive data out of the key and
+   * avoid deriving it from the prompt.
    *
-   * The agent recognizes a key for as long as it retains the inserted
-   * message. For a message it does not retain, such as a locally handled
-   * command, it may forget the key once the session is no longer active on a
-   * connection. A prompt with a forgotten key is a new submission, and a
-   * successful `session/resume` does not show which keys survived. After a
-   * lost connection, do not resend an unanswered prompt automatically when a
-   * duplicate would matter and you cannot rule one out. Tell the user that
-   * the prompt might already have run and let them decide whether to retry.
+   * A retry shares the outcome of a pending request. If the Agent has
+   * recorded the insertion, it returns the original `messageId`. The Agent
+   * keeps the key as long as it keeps the message. For a live-only command,
+   * it can forget the key when the session closes or the connection ends.
    *
-   * The key is a string of 1 to 255 characters. Use a new key for a new
-   * submission. Do not send a key with a different prompt, derive it from the
-   * prompt's content, or put sensitive data in it. Without a key, sending the
-   * prompt again can insert a second user message.
+   * With a missing or forgotten key, a retry can run the work again and
+   * insert a message with a new ID. Resuming the session does not tell you
+   * which keys survived. If a duplicate would matter and you cannot rule
+   * one out, tell the user the prompt might already have run and let them
+   * decide whether to retry.
    */
   idempotencyKey?: schema.IdempotencyKey;
 };
@@ -1682,39 +1677,33 @@ export class ActiveSession {
   /**
    * Sends a prompt to this session.
    *
-   * Strings are converted to one text content block. A single content block is
-   * wrapped in an array. A prompt must contain at least one block. The returned
-   * promise resolves with the inserted user message's ID once the agent
-   * inserts it into the ACP conversation, not when processing finishes.
+   * Pass a string, a content block, or a nonempty array of blocks. A string
+   * becomes one text block. The promise resolves with `{ messageId }` when
+   * the Agent inserts the user message. Processing can continue afterward.
    *
-   * A prompt may be sent while the agent is working. The agent inserts it
-   * right away or holds it and inserts it later, in the order received; the
-   * promise stays pending until then. `session/cancel` and `session/close`
-   * drop the prompts the agent has received but not inserted, and the agent
-   * answers each with `-32800`. `session/cancel` does not affect a prompt
-   * sent after it: the agent does not reject that prompt because a
-   * cancellation is in progress, and starts its work only after it reported
-   * `idle` with `stopReason: "cancelled"` for the cancelled work.
-   * Aborting `options.cancellationSignal` sends `$/cancel_request` for the
-   * prompt, which is best effort. An agent that honors it answers `-32800`
-   * and does not insert the message. Otherwise the prompt is inserted and the
-   * promise resolves with its `messageId`. An inserted prompt cannot be
-   * withdrawn. Stop the work it started with `session/cancel`.
+   * You can send a prompt while the Agent is working. The Agent inserts it
+   * immediately or holds it in submission order. The promise stays pending
+   * until insertion or rejection.
    *
-   * If the response is lost, for example because the connection ended, the
-   * session does not show whether the message was inserted. Pass
-   * `options.idempotencyKey` to identify retries of the same submission:
-   * while the agent recognizes the key, a retry resolves with the original
-   * `messageId` and inserts no second message. A retry with a key the agent
-   * has forgotten is a new submission. See {@link ActiveSessionPromptOptions}.
+   * On `session/cancel` or `session/close`, the Agent rejects pending
+   * prompts with `-32800` if it has yet to insert them. You can submit a
+   * new prompt during cancellation. Its work starts only after the Agent
+   * reports `idle` with `stopReason: "cancelled"` for the cancelled work.
    *
-   * Session updates remain independent of this request and have no fixed
-   * order relative to its response; an idle `state_update` does not establish
-   * that this message was processed. Rejection is reported only by this
-   * promise, not by the session update queue. The agent reports the inserted
-   * message with a `user_message` update that carries the same `messageId`.
-   * The agent owns that message, so its content can differ from the prompt
-   * you sent.
+   * Aborting `options.cancellationSignal` sends a best-effort
+   * `$/cancel_request`. If the Agent withdraws the prompt, the promise
+   * rejects with `-32800`. After insertion, use `session/cancel` to stop
+   * the work. You cannot withdraw an inserted message.
+   *
+   * Pass the same `options.idempotencyKey` on the first attempt and any
+   * retries. If the response is lost, the prompt might already have run.
+   * See {@link ActiveSessionPromptOptions} before retrying automatically.
+   *
+   * For each insertion, the Agent sends a `user_message` update or a series
+   * of `user_message_chunk` updates with the same `messageId`. The content
+   * can differ from your input. Updates can arrive before or after the
+   * response. The promise reports rejection. An `idle` update alone cannot
+   * tell you whether the Agent processed this prompt.
    */
   prompt(
     prompt: string | schema.ContentBlock | Array<schema.ContentBlock>,
@@ -2295,50 +2284,38 @@ export type AgentRequestHandlersByMethod = {
     schema.SetSessionConfigOptionResponse
   >;
   /**
-   * Handles `session/prompt`. Respond with the `messageId` of the inserted
-   * user message once it is inserted. Do not reject a prompt only because
-   * foreground work is active: insert it or hold it, and insert held prompts
-   * in the order received. On `session/cancel` and `session/close`, answer
-   * every prompt that was received before it and is not inserted with
-   * `-32800`. Do not reject a prompt only because a cancellation is in
-   * progress either. Insert it, or hold it when inserting it would start its
-   * work before the cancelled work reported `idle`. Honoring
-   * `$/cancel_request` for a held prompt is optional. An inserted prompt is
-   * answered with its `messageId` and cannot be withdrawn.
+   * Handles `session/prompt`. Assign a distinct `messageId` to each user
+   * message and return it on insertion, even if work is still in progress.
+   * Report the message live with the same ID. Reject unsupported content
+   * blocks with `-32602` before insertion. In addition to `text` and
+   * `resource_link`, support the types you advertised.
    *
-   * Reject a prompt that contains a content block type other than `text`,
-   * `resource_link`, and the types the Agent advertised with `-32602`,
-   * without inserting it.
+   * During foreground work, insert the prompt or hold it in submission
+   * order. On `session/cancel` or `session/close`, reject all prompts still
+   * awaiting insertion with `-32800`. Keep accepting new prompts during
+   * cancellation, but wait for the cancelled work to reach `idle` before
+   * starting new work. An inserted prompt cannot be withdrawn.
    *
-   * An Agent that advertises `capabilities.session` supports
-   * `idempotencyKey`. The app rejects a key that is not a string of 1 to 255
-   * characters with `-32602` before this handler runs. Look the key up in the
-   * session:
+   * Agents that advertise `capabilities.session` support `idempotencyKey`.
+   * An omitted or `null` key disables duplicate detection. The app rejects
+   * invalid keys with `-32602` before calling this handler. Look up each
+   * key within the session.
    *
-   * - Nothing recorded: handle the prompt as usual and record the key with
-   *   the user message when it is inserted.
-   * - A message inserted with this key: insert nothing and respond with that
-   *   message's `messageId`. Do not start a second round of work.
-   * - A prompt with this key that is not inserted yet, such as a held prompt:
-   *   do not hold a second one. Answer this request when the first one is
-   *   answered, with the same outcome.
+   * - For a new or forgotten key, handle the prompt as a new submission.
+   *   Store the key with the message at insertion. A failed insertion
+   *   leaves the key unused.
+   * - For a pending prompt, share its outcome with all retries. If you
+   *   honor `$/cancel_request` for any request before insertion, withdraw
+   *   the prompt and reject all pending requests for the key with `-32800`.
+   * - For a recorded insertion, return the original `messageId` without
+   *   repeating the work. If the prompt differs, you can instead reject
+   *   the request with `-32602`. Keep the original key in either case.
    *
-   * An error response leaves the key unused. Never insert a second message
-   * for a recorded key. When a request carries a recorded key with a
-   * different prompt, answer it as a retry or reject it with `-32602`.
-   * Comparing prompts is optional. If you honor `$/cancel_request` for a
-   * pending request with the key, withdraw the prompt when it is not
-   * inserted yet and answer every pending request for the key with `-32800`.
-   *
-   * How long a key lasts depends on its message. For a message that is
-   * retained, recognize the key for as long as the message is, across
-   * connections and Agent restarts. For a message that is not retained, such
-   * as a locally handled command, recognize the key while the session stays
-   * active on a connection. After that the key may be forgotten, and a prompt
-   * with a forgotten key is a new submission. Store the key in the same step
-   * as the message, for example by deriving the `messageId` from the key
-   * with a one-way function such as UUIDv5. Do not echo keys in session
-   * updates, `session/list` results, or replayed history.
+   * Remember the key for as long as you retain the message, even across
+   * connections and restarts. For a live-only message, keep the key while
+   * the session stays active on the connection. If you forget the key, a
+   * later insertion needs a new ID even for identical input. Never echo
+   * keys in session updates, `session/list` results, or replay.
    */
   [schema.AGENT_METHODS.session_prompt]: AgentRequestHandler<
     schema.PromptRequest,
