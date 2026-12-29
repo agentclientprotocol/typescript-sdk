@@ -1456,27 +1456,16 @@ describe("createHttpStream", () => {
     }
   });
 
-  it("does not answer a request twice when its POST fails after it settled", async () => {
+  it.each([500, 409])("does not reply twice on a late %i", async (status) => {
     const releasePost = createDeferred<void>();
     const controlledFetch = createControlledFetch({
-      respond: (request) =>
-        request.method === "POST" && JSON.parse(request.body).id === 6
-          ? new Response("boom", { status: 500 })
-          : undefined,
+      holdPost: () => releasePost.promise,
+      postStatus: status,
+      postBody: "boom",
     });
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      const response = await controlledFetch.fetch(input, init);
-      if (
-        init?.method === "POST" &&
-        bodyToString(init.body).includes('"id":2')
-      ) {
-        await releasePost.promise;
-        return new Response("boom", { status: 500 });
-      }
-
-      return response;
-    };
-    const stream = createHttpStream("https://agent.example/acp", { fetch });
+    const stream = createHttpStream("https://agent.example/acp", {
+      fetch: controlledFetch.fetch,
+    });
     const writer = stream.writable.getWriter();
     const reader = stream.readable.getReader();
 
@@ -1499,9 +1488,14 @@ describe("createHttpStream", () => {
       await writer.write({ ...promptRequest, id: 6 });
       expect(await readMessage(reader)).toMatchObject({
         id: 6,
-        error: { data: { status: 500 } },
+        error: { data: { status } },
       });
+      // A conflict still blocks the session until it is reattached.
+      expect(postedIds(controlledFetch.requests)).toEqual(
+        status === 409 ? [2] : [2, 6],
+      );
     } finally {
+      releasePost.resolve();
       reader.releaseLock();
       writer.releaseLock();
       await closeStream(stream);

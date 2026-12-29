@@ -540,7 +540,9 @@ class HttpStreamTransport {
 
       if (sessionId && isSessionConflict(error)) {
         this.failSession(sessionId, error);
-        this.dropSessionMessage(queued, error);
+        if (isStillPending) {
+          this.dropSessionMessage(queued, error);
+        }
         return;
       }
 
